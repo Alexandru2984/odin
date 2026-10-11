@@ -66,6 +66,13 @@ test_resolve_path_cannot_escape_root :: proc(t: ^testing.T) {
 // ---------------------------------------------------------------------------
 
 @(test)
+test_websocket_origin_is_fail_closed :: proc(t: ^testing.T) {
+	testing.expect(t, origin_allowed("https://odin.micutu.com"), "production origin accepted")
+	testing.expect(t, !origin_allowed(""), "missing origin rejected")
+	testing.expect(t, !origin_allowed("https://evil.example"), "foreign origin rejected")
+}
+
+@(test)
 test_sanitize_strips_control_sequences :: proc(t: ^testing.T) {
 	// This is the boundary that stops one user painting arbitrary output into
 	// everyone else's terminal.

@@ -175,6 +175,13 @@ try:
 except Exception:
     check("cross-origin handshake refused", True)
 
+try:
+    missing = WS(port=PORT, origin="")
+    check("missing Origin handshake refused", missing.status == 403, f"status {missing.status}")
+    missing.close()
+except Exception:
+    check("missing Origin handshake refused", True)
+
 # --- spoofed X-Real-IP from a non-loopback peer is ignored --------------------
 # The test connects over loopback so the header IS trusted here; what matters is
 # that a nonsense value is rejected rather than used as an identity.

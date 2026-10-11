@@ -365,11 +365,11 @@ allowed_origins :: proc() -> []string {
 }
 
 origin_allowed :: proc(origin: string) -> bool {
-	// A browser always sends Origin on a WebSocket handshake. Its absence
-	// means a non-browser client, which cannot be a hijacking victim, so it is
-	// permitted here and constrained by the rate limits instead.
+	// Production exposes only the browser protocol. Requiring Origin keeps the
+	// allowlist fail-closed for every client and prevents undocumented raw
+	// clients from bypassing the browser-facing trust boundary.
 	if len(origin) == 0 {
-		return true
+		return false
 	}
 
 	for allowed in allowed_origins() {
