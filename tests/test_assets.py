@@ -81,6 +81,24 @@ check("scripts are served as javascript", "javascript" in ctype, ctype)
 status, ctype, _ = fetch("/style.css")
 check("stylesheets are served as css", "text/css" in ctype, ctype)
 
+# Passwords are entered into the terminal page. A remotely hosted script would
+# have the same DOM and keyboard access as the application, so the production
+# boundary must neither inject one nor permit one through CSP.
+with open(os.path.join(ROOT, "deploy", "nginx-webos.conf"), encoding="utf-8") as f:
+    nginx = f.read()
+with open(os.path.join(ROOT, "deploy", "security-headers-webos.conf"), encoding="utf-8") as f:
+    security_headers = f.read()
+
+check("nginx does not inject third-party scripts",
+      re.search(r"^\s*sub_filter(?:_once)?\s", nginx, re.MULTILINE) is None,
+      "sub_filter directive found")
+check("CSP permits only self-hosted scripts", "script-src 'self';" in security_headers,
+      "script-src is not self-only")
+check("CSP has no analytics script origin", "analytics.micutu.com" not in security_headers,
+      "analytics origin found")
+check("CSP has no provider beacon origin", "cloudflareinsights.com" not in security_headers,
+      "provider beacon origin found")
+
 # A path that does not exist must not fall through to something that does.
 status, _, _ = fetch("/definitely-not-here.js")
 check("a missing asset is a 404", status == 404, str(status))

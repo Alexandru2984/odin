@@ -93,7 +93,9 @@ copies them into place, validates the nginx config and reloads.
 The unit is sandboxed — `ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`,
 a seccomp filter, and `MemoryMax=512M`. The data directory is the only writable
 path. nginx terminates TLS, sets the CSP (`script-src 'self'` — every asset is
-self-hosted, including xterm.js), and proxies to loopback.
+self-hosted, including xterm.js), and proxies to loopback. The terminal page
+intentionally runs no analytics or other third-party JavaScript because it
+receives account passwords and shell input.
 
 ## What is in it
 
