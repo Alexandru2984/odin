@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${root}"
+
+shellcheck scripts/*.sh
+python3 -m py_compile tests/*.py scripts/ws_probe.py
+
+if rg -n '^\s*User=micu$|/home/micu/webos|^\s*sub_filter(?:_once)?\s' deploy; then
+  echo "unsafe production identity/path/script injection remains" >&2
+  exit 1
+fi
+
+for directive in \
+  'User=webos' \
+  'ProtectHome=tmpfs' \
+  'ProtectSystem=strict' \
+  'IPAddressDeny=any' \
+  'IPAddressAllow=localhost' \
+  'CapabilityBoundingSet=' \
+  'MemoryDenyWriteExecute=yes'; do
+  grep -Fqx "${directive}" deploy/webos.service
+done
+
+grep -Fq "script-src 'self';" deploy/security-headers-webos.conf
+if rg -n 'analytics\.micutu\.com|cloudflareinsights\.com' deploy; then
+  echo "third-party analytics origin remains in the production boundary" >&2
+  exit 1
+fi
+
+echo "security_audit=passed"

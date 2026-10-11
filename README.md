@@ -35,14 +35,17 @@ make check             # type-check only, no binary
 make test              # unit tests
 make test-integration  # real client against a private server instance
 make run               # build and run in the foreground
-make deploy            # build + both test layers, then restart the service
+make deploy            # tested immutable release, atomic switch + rollback
 ```
 
-Odin `dev-2026-07` or newer. Nothing else — no package manager, no node_modules,
-no build step for the frontend.
+Production is pinned to the root-owned Odin `dev-2026-09` toolchain under
+`/opt/odin/dev-2026-09`; set `ODIN=/path/to/odin` for development. Nothing else
+is needed — no package manager, no node_modules, no frontend build step.
 
-`make deploy` runs both test layers first and refuses to restart the service if
-either fails, so the tests are the last gate before production.
+`make deploy` builds and runs both test layers in a detached worktree, verifies
+the binary hardening, creates a root-owned release and hash manifest, then
+atomically switches production. Failed health/security probes restore the
+previous release and production configuration.
 
 ### Configuration
 
