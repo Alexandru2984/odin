@@ -50,9 +50,10 @@ write_atomic :: proc(file_path: string, data: []byte, perm: os.Permissions) -> b
 	return true
 }
 
-// The VFS snapshot is ordinary data: readable by the owner, nobody else needs
-// it either.
-SNAPSHOT_PERM :: os.Permissions{.Read_User, .Write_User}
+// Snapshots are writable only by the runtime identity. Group-read permits the
+// dedicated, sandboxed backup identity to copy them without running backup
+// code as root or granting it write access to live state.
+SNAPSHOT_PERM :: os.Permissions{.Read_User, .Write_User, .Read_Group}
 
 @(private = "file")
 ensure_data_dir :: proc() {

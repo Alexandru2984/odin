@@ -6,6 +6,8 @@
   WebOS network process runs as that account.
 - `webos` is a non-login runtime identity. It can read the root-owned current
   release, write only `/var/lib/webos`, and open only loopback Internet sockets.
+- `webos-backup` is a non-login backup identity. It can group-read live
+  snapshots, write only `/var/backups/webos`, and has no network namespace.
 - Nginx is the only public ingress. Direct-origin traffic, public metrics,
   hostile/missing WebSocket origins and unsupported HTTP methods fail closed.
 - Releases live below `/opt/webos/releases`; `/opt/webos/current` is an atomic
@@ -60,3 +62,16 @@ The deployment script:
 The rollback copy path and release identifier are printed only after a healthy
 deployment. Independent alert delivery and off-host encrypted recovery remain
 separate operational controls; successful journald logging is not alerting.
+
+## Backup and restore
+
+`webos-backup.timer` creates a mode-`0600` gzip archive and SHA-256 sidecar
+daily, retaining 30 days by default. Snapshot writes are atomic, and the two
+state files have no cross-file transaction invariant, so each archived inode is
+a valid independent snapshot even if the runtime rotates one during the copy.
+
+Run the verifier as root with an absolute archive path. It validates the
+checksum and allowlisted archive members, rejects links/directories, checks file
+magic, starts the current binary on a private loopback port under `webos`, and
+requires successful restore, health, metrics and graceful shutdown. Same-host
+backups do not satisfy the separate encrypted off-host recovery requirement.

@@ -23,6 +23,17 @@ for directive in \
   grep -Fqx "${directive}" deploy/webos.service
 done
 
+for directive in \
+  'User=webos-backup' \
+  'Group=webos' \
+  'PrivateNetwork=true' \
+  'ProtectHome=tmpfs' \
+  'ProtectSystem=strict' \
+  'IPAddressDeny=any' \
+  'CapabilityBoundingSet='; do
+  grep -Fqx "${directive}" deploy/webos-backup.service
+done
+
 grep -Fq "script-src 'self';" deploy/security-headers-webos.conf
 if rg -n 'analytics\.micutu\.com|cloudflareinsights\.com' deploy; then
   echo "third-party analytics origin remains in the production boundary" >&2

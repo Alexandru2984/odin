@@ -29,7 +29,7 @@ TimeoutStopSec=20
 KillSignal=SIGTERM
 
 StateDirectory=webos
-StateDirectoryMode=0700
+StateDirectoryMode=0750
 RuntimeDirectory=webos
 RuntimeDirectoryMode=0700
 

@@ -414,7 +414,7 @@ public/
 tests/                 integration suites and their runner
   browser/             optional Playwright checks for the front end
 deploy/                systemd unit, nginx vhost, security headers
-data/                  snapshots (created at runtime, 0600)
+data/                  snapshots (created at runtime, 0640)
 ```
 
 `config.odin` is worth reading first. Every limit in the program is there, with

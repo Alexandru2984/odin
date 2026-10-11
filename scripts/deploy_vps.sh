@@ -92,10 +92,15 @@ sudo -n test ! -e "${release}"
 sudo -n install -d -o root -g root -m 0755 "${release_root}/releases" "${release}"
 sudo -n install -o root -g root -m 0755 "${binary}" "${release}/webos_server"
 sudo -n cp -a "${worktree}/public" "${release}/public"
+sudo -n install -d -o root -g root -m 0755 "${release}/scripts"
+sudo -n install -o root -g root -m 0755 \
+  "${worktree}/scripts/backup_state.sh" \
+  "${worktree}/scripts/verify_state_backup.sh" \
+  "${release}/scripts/"
 sudo -n chown -R root:root "${release}"
 sudo -n find "${release}" -type d -exec chmod 0755 {} +
 sudo -n find "${release}" -type f -exec chmod 0644 {} +
-sudo -n chmod 0755 "${release}/webos_server"
+sudo -n chmod 0755 "${release}/webos_server" "${release}/scripts/"*.sh
 sudo -n bash -c 'cd "$1" && find . -type f ! -name .release-manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > .release-manifest.sha256' -- "${release}"
 sudo -n chmod 0444 "${release}/.release-manifest.sha256"
 sudo -n bash -c 'cd "$1" && sha256sum --check --strict --quiet .release-manifest.sha256' -- "${release}"

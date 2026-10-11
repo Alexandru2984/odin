@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily WebOS state backup
+
+[Timer]
+OnCalendar=*-*-* 03:41:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=webos-backup.service
+
+[Install]
+WantedBy=timers.target
