@@ -683,3 +683,32 @@ test_calendar_arithmetic :: proc(t: ^testing.T) {
 	testing.expect_value(t, days_in_month(2000, 2), 29)
 	testing.expect_value(t, days_in_month(2024, 4), 30)
 }
+
+// ---------------------------------------------------------------------------
+// Terminal-bound output
+// ---------------------------------------------------------------------------
+
+@(test)
+test_string_controls_are_stripped :: proc(t: ^testing.T) {
+	// OSC 8 hyperlink, OSC 52 clipboard write, title set, DCS, APC.
+	testing.expect_value(t, strip_string_controls("a\x1b]8;;https://evil/\x07link\x1b]8;;\x07b"), "alinkb")
+	testing.expect_value(t, strip_string_controls("x\x1b]52;c;cm0gLXJmIH4=\x1b\\y"), "xy")
+	testing.expect_value(t, strip_string_controls("\x1b]0;pwned\x07ok"), "ok")
+	testing.expect_value(t, strip_string_controls("\x1bPq#0;2;0;0;0\x1b\\done"), "done")
+	testing.expect_value(t, strip_string_controls("\x1b_hidden\x1b\\shown"), "shown")
+	// An unterminated one swallows the rest instead of staying open.
+	testing.expect_value(t, strip_string_controls("safe\x1b]0;never closed"), "safe")
+	// 8-bit C1 introducers (U+009D is OSC) go too.
+	testing.expect_value(t, strip_string_controls("a\u009d0;t\u009cb"), "a0;tb")
+
+	// Colour and cursor sequences commands emit on purpose are untouched.
+	coloured := "\x1b[31merror\x1b[0m \x1b[2J\x1b[H"
+	testing.expect_value(t, strip_string_controls(coloured), coloured)
+	testing.expect_value(t, strip_string_controls("plain ünïcode ✓"), "plain ünïcode ✓")
+}
+
+@(test)
+test_sanitize_block_keeps_layout :: proc(t: ^testing.T) {
+	got := sanitize_block("line1\n\tindented\x1b[2Jfake\r\nend\x07", context.temp_allocator)
+	testing.expect_value(t, got, "line1\n\tindented[2Jfake\nend")
+}

@@ -714,7 +714,7 @@ cmd_motd :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		errf(ctx, "motd: /etc/motd is missing\n")
 		return
 	}
-	out(ctx, content)
+	out(ctx, terminal_text(ctx, content))
 }
 
 cmd_neofetch :: proc(ctx: ^Cmd_Ctx, args: []string) {

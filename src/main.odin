@@ -609,7 +609,7 @@ send_welcome :: proc(client: ^Client) {
 	if motd, ok := vfs_read(&g_vfs, "/etc/motd", "", context.temp_allocator); ok {
 		for line in strings.split_lines(motd, context.temp_allocator) {
 			if len(line) > 0 {
-				fmt.sbprintf(&b, "  \x1b[90m%s\x1b[0m\r\n", line)
+				fmt.sbprintf(&b, "  \x1b[90m%s\x1b[0m\r\n", sanitize_text(line, 200, context.temp_allocator))
 			}
 		}
 		strings.write_string(&b, "\r\n")

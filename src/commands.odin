@@ -75,7 +75,12 @@ out :: proc(ctx: ^Cmd_Ctx, s: string) {
 	}
 
 	// The terminal needs CRLF; commands are written with plain \n.
-	crlf, _ := strings.replace_all(s, "\n", "\r\n", context.temp_allocator)
+	//
+	// String-type escape sequences are removed on the way past. No command
+	// ever needs OSC, DCS, APC, PM or SOS — they set titles, write the
+	// clipboard and plant hyperlinks — so whatever slipped through a command's
+	// own sanitising cannot use the most dangerous class of sequence.
+	crlf, _ := strings.replace_all(strip_string_controls(s), "\n", "\r\n", context.temp_allocator)
 	client_send(ctx.client, crlf)
 }
 
@@ -557,21 +562,22 @@ cmd_cat :: proc(ctx: ^Cmd_Ctx, args: []string) {
 // characters (but keep newlines) before rendering into someone's terminal.
 @(private = "file")
 sanitize_file :: proc(ctx: ^Cmd_Ctx, content: string) -> string {
-	if ctx.capture != nil {
-		return content // going back to a file, not a terminal
-	}
+	return terminal_text(ctx, content)
+}
 
-	b := strings.builder_make(context.temp_allocator)
-	for r in content {
-		if r == '\n' || r == '\t' {
-			strings.write_rune(&b, r)
-			continue
-		}
-		if is_safe_rune(r) {
-			strings.write_rune(&b, r)
-		}
+// User-controlled text on its way to a terminal: control characters stripped,
+// newlines and tabs kept. Text going into a pipe or a file is left exactly as
+// it was, because it is data there, not something a terminal will interpret.
+//
+// Every command that prints file contents or piped input has to go through
+// this or sanitize_text. `tr` did not: `tr upper /pub/notes` wrote whatever
+// escape sequences another user had planted in that file straight into the
+// reader's terminal.
+terminal_text :: proc(ctx: ^Cmd_Ctx, content: string) -> string {
+	if ctx.capture != nil {
+		return content
 	}
-	return strings.to_string(b)
+	return sanitize_block(content, context.temp_allocator)
 }
 
 cmd_echo :: proc(ctx: ^Cmd_Ctx, args: []string) {
@@ -579,7 +585,9 @@ cmd_echo :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	// before a command ever runs, so echo is now genuinely just echo. The old
 	// implementation parsed '>' itself by slicing the raw line at hard-coded
 	// offsets.
-	outf(ctx, "%s\n", join_args(args))
+	// The words are usually typed, but `$(cat file)` and `$VAR` can carry
+	// someone else's bytes into them.
+	outf(ctx, "%s\n", terminal_text(ctx, join_args(args)))
 }
 
 cmd_cp :: proc(ctx: ^Cmd_Ctx, args: []string) {

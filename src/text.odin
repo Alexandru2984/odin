@@ -65,6 +65,73 @@ is_safe_rune :: proc(r: rune) -> bool {
 	return true
 }
 
+// Like sanitize_text, but for a block of text: newlines and tabs survive, and
+// there is no length cap. For file contents and piped input on their way to a
+// terminal.
+sanitize_block :: proc(s: string, allocator := context.allocator) -> string {
+	b := strings.builder_make(allocator)
+	for r in s {
+		if r == '\n' || r == '\t' || is_safe_rune(r) {
+			strings.write_rune(&b, r)
+		}
+	}
+	return strings.to_string(b)
+}
+
+// Removes OSC, DCS, SOS, PM and APC sequences, and C1 control characters, from
+// terminal-bound output, keeping everything else — including the CSI colour
+// and cursor sequences commands use on purpose.
+//
+// These are the string-carrying sequences: window titles, clipboard writes
+// (OSC 52), hyperlinks (OSC 8), device control. Nothing in the server emits
+// them, so their presence in output always means user data got through
+// somewhere it should not have. An unterminated one swallows the rest of the
+// text rather than being passed through half-open.
+strip_string_controls :: proc(s: string, allocator := context.temp_allocator) -> string {
+	// Fast path: nothing that could start one of these.
+	if strings.index_byte(s, 0x1b) < 0 && strings.index_byte(s, 0xc2) < 0 {
+		return s
+	}
+
+	b := strings.builder_make(allocator)
+	i := 0
+	for i < len(s) {
+		c := s[i]
+
+		if c == 0x1b && i + 1 < len(s) {
+			switch s[i + 1] {
+			case ']', 'P', 'X', '^', '_':
+				// Skip to the string terminator: BEL, or ESC backslash.
+				j := i + 2
+				for j < len(s) {
+					if s[j] == 0x07 {
+						j += 1
+						break
+					}
+					if s[j] == 0x1b && j + 1 < len(s) && s[j + 1] == '\\' {
+						j += 2
+						break
+					}
+					j += 1
+				}
+				i = j
+				continue
+			}
+		}
+
+		// U+0080..U+009F encoded as UTF-8: the 8-bit forms of the same
+		// introducers (and the rest of C1), which some terminals honour.
+		if c == 0xc2 && i + 1 < len(s) && s[i + 1] >= 0x80 && s[i + 1] <= 0x9f {
+			i += 2
+			continue
+		}
+
+		strings.write_byte(&b, c)
+		i += 1
+	}
+	return strings.to_string(b)
+}
+
 // True if the string contains only characters safe to render.
 is_clean_text :: proc(s: string) -> bool {
 	for r in s {

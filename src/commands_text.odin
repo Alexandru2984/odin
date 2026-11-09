@@ -229,10 +229,10 @@ cmd_tr :: proc(ctx: ^Cmd_Ctx, args: []string) {
 
 	switch mode {
 	case "upper":
-		out(ctx, strings.to_upper(content, context.temp_allocator))
+		out(ctx, terminal_text(ctx, strings.to_upper(content, context.temp_allocator)))
 		return
 	case "lower":
-		out(ctx, strings.to_lower(content, context.temp_allocator))
+		out(ctx, terminal_text(ctx, strings.to_lower(content, context.temp_allocator)))
 		return
 	case "squeeze":
 		b := strings.builder_make(context.temp_allocator)
@@ -245,7 +245,7 @@ cmd_tr :: proc(ctx: ^Cmd_Ctx, args: []string) {
 			strings.write_rune(&b, r)
 			previous_space = is_space
 		}
-		out(ctx, strings.to_string(b))
+		out(ctx, terminal_text(ctx, strings.to_string(b)))
 		return
 	}
 
@@ -262,7 +262,7 @@ cmd_tr :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		}
 		strings.write_byte(&b, mapped)
 	}
-	out(ctx, strings.to_string(b))
+	out(ctx, terminal_text(ctx, strings.to_string(b)))
 }
 
 cmd_diff :: proc(ctx: ^Cmd_Ctx, args: []string) {
