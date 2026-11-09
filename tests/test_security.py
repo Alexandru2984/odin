@@ -85,6 +85,48 @@ check("cd into a private dir is denied", "no such file or directory" in strip_an
 t, _ = w3.cmd("pwd", 0.6)
 check("cd did not move the guest", "/home/alice/secretdir" not in strip_ansi(t))
 
+t, _ = w3.cmd("ls /home/alice/secretdir", 0.6)
+check("ls on a private dir answers like cd", "no such file or directory" in strip_ansi(t),
+      strip_ansi(t)[:200])
+
+# --- a private directory protects its whole subtree ---------------------------
+# Files inherit "owner" (world-readable), so before the fix a file made inside a
+# private directory was readable by anyone who knew or could `find` its path.
+w.cmd("mkdir /home/alice/vault", 0.5)
+w.cmd("echo topsecret-plan > /home/alice/vault/plan.txt", 0.5)
+w.cmd("chmod private /home/alice/vault", 0.5)
+t, _ = w.cmd("cat /home/alice/vault/plan.txt", 0.6)
+check("owner still reads inside their private dir", "topsecret-plan" in strip_ansi(t),
+      strip_ansi(t)[:200])
+# Reads of a named path must fail exactly as a missing path does.
+for probe in ("cat /home/alice/vault/plan.txt", "grep topsecret /home/alice/vault/plan.txt",
+              "stat /home/alice/vault/plan.txt"):
+    t, _ = w3.cmd(probe, 0.6)
+    out = strip_ansi(t)
+    check(f"guest cannot read private subtree via `{probe.split()[0]}`",
+          "topsecret-plan" not in out and "no such file or directory" in out, out[:200])
+# Discovery must not print a name the guest never typed.
+for probe in ("find /home", "tree /home", "echo /home/alice/vault/*"):
+    t, _ = w3.cmd(probe, 0.6)
+    out = strip_ansi(t).replace(probe, "")
+    check(f"guest cannot discover private subtree via `{probe.split()[0]}`",
+          "plan.txt" not in out, out[:200])
+t, _ = w3.cmd("test -e /home/alice/vault/plan.txt && echo EXISTS || echo ABSENT", 0.6)
+check("test -e is not an existence oracle", "ABSENT" in strip_ansi(t), strip_ansi(t)[:200])
+
+# --- credentials never reach the process table -------------------------------
+# `ps -a` shows every session's processes, and finished ones linger for a
+# minute: the raw line there handed the password to every other user.
+w4 = WS(port=PORT)
+w4.drain(0.5)
+w4.cmd("true && login alice secret123", 2.0)
+w4.cmd("login alice secret123", 2.0)
+t, _ = w3.cmd("ps -a", 0.8)
+out = strip_ansi(t)
+check("ps -a never shows a typed password", "secret123" not in out, out[:400])
+check("ps -a still shows the command and user", "login alice" in out, out[:400])
+w4.close()
+
 # --- announcements do not leak private paths ---------------------------------
 w3.cmd("clear", 0.3)
 w.cmd("mkdir /home/alice/quiet-place", 0.8)

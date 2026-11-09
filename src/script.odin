@@ -391,7 +391,7 @@ cmd_sh :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	path := resolve_arg(ctx, args[0])
 	source, ok := vfs_read(&g_vfs, path, ctx.user, context.temp_allocator)
 	if !ok {
-		reason := vfs_is_dir(&g_vfs, path) ? VFS_Error.Is_A_Directory : VFS_Error.Not_Found
+		reason := vfs_is_dir(&g_vfs, path, ctx.user) ? VFS_Error.Is_A_Directory : VFS_Error.Not_Found
 		errf(ctx, "sh: %s: %s\n", args[0], vfs_error_string(reason))
 		return
 	}

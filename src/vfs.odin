@@ -251,6 +251,43 @@ vfs_entry_visible :: proc(e: VFS_Entry, user: string) -> bool {
 	return can_read_entry(e, user)
 }
 
+// Whether every directory above `p` may be read by `user`. Caller holds the
+// lock.
+//
+// Permissions used to be checked on the entry alone. `chmod private ~/secret`
+// hid the directory from `ls`, but a file created inside it before the chmod —
+// or after, since new files inherit "owner", not "private" — stayed readable
+// by anyone who could guess its path, and `find` and `tree` printed that path
+// for them. A private directory has to protect its whole subtree, the way a
+// directory without the x bit does on a real system.
+@(private = "file")
+ancestors_readable_locked :: proc(vfs: ^VFS, p: string, user: string) -> bool {
+	for i in 1 ..< len(p) {
+		if p[i] != '/' {
+			continue
+		}
+		if parent, ok := vfs.entries[p[:i]]; ok {
+			if !can_read_entry(parent, user) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Looks an entry up the way a user sees the tree: it exists *for them* only if
+// they may read it and everything above it. Anything else is indistinguishable
+// from a path that does not exist, so no answer can serve as an oracle for the
+// contents of someone else's private directory. Caller holds the lock.
+@(private = "file")
+visible_entry_locked :: proc(vfs: ^VFS, p: string, user: string) -> (entry: VFS_Entry, ok: bool) {
+	e, found := vfs.entries[p]
+	if !found || !can_read_entry(e, user) || !ancestors_readable_locked(vfs, p, user) {
+		return {}, false
+	}
+	return e, true
+}
+
 @(private = "file")
 can_write_entry :: proc(e: VFS_Entry, user: string) -> bool {
 	switch e.perm {
@@ -347,6 +384,9 @@ vfs_mkdir :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
+	if !ancestors_readable_locked(vfs, p, user) {
+		return .Not_Found
+	}
 	if p in vfs.entries {
 		return .Already_Exists
 	}
@@ -518,7 +558,7 @@ vfs_rmdir :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, ok := vfs.entries[p]
+	entry, ok := visible_entry_locked(vfs, p, user)
 	if !ok {
 		return .Not_Found
 	}
@@ -555,7 +595,7 @@ vfs_rm_recursive :: proc(vfs: ^VFS, p: string, user: string) -> (removed: int, e
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, ok := vfs.entries[p]
+	entry, ok := visible_entry_locked(vfs, p, user)
 	if !ok {
 		return 0, .Not_Found
 	}
@@ -607,6 +647,12 @@ vfs_write :: proc(vfs: ^VFS, p: string, content: string, user: string) -> VFS_Er
 // sequence under one lock instead of racing with themselves.
 @(private = "file")
 vfs_write_locked :: proc(vfs: ^VFS, p: string, content: string, user: string) -> VFS_Error {
+	// Inside a directory the user cannot read, the path does not exist for
+	// them — including for a write, or the error would tell them it does.
+	if !ancestors_readable_locked(vfs, p, user) {
+		return .Not_Found
+	}
+
 	parent := path.dir(p, context.temp_allocator)
 	parent_entry, parent_ok := vfs.entries[parent]
 	if !parent_ok {
@@ -686,6 +732,10 @@ vfs_append :: proc(vfs: ^VFS, p: string, extra: string, user: string) -> VFS_Err
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
+	if !ancestors_readable_locked(vfs, p, user) {
+		return .Not_Found
+	}
+
 	combined := extra
 	if existing, ok := vfs.entries[p]; ok {
 		if existing.type == .Directory {
@@ -714,11 +764,8 @@ vfs_read :: proc(
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, found := vfs.entries[p]
+	entry, found := visible_entry_locked(vfs, p, user)
 	if !found || entry.type != .File {
-		return "", false
-	}
-	if !can_read_entry(entry, user) {
 		return "", false
 	}
 	return strings.clone(entry.content, allocator), true
@@ -728,7 +775,7 @@ vfs_rm :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, ok := vfs.entries[p]
+	entry, ok := visible_entry_locked(vfs, p, user)
 	if !ok {
 		return .Not_Found
 	}
@@ -748,10 +795,15 @@ vfs_rm :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 	return .None
 }
 
-vfs_exists :: proc(vfs: ^VFS, p: string) -> bool {
+// Whether `p` exists *as `user` can see it*. Structural questions asked on a
+// user's behalf — `test -e`, "is the cp target a directory", "was that a
+// directory or a missing file" — must not answer about entries that user may
+// not read, or each one is an existence oracle for private paths.
+vfs_exists :: proc(vfs: ^VFS, p: string, user: string) -> bool {
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
-	return p in vfs.entries
+	_, ok := visible_entry_locked(vfs, p, user)
+	return ok
 }
 
 // Whether `user` may make `p` their working directory.
@@ -766,23 +818,20 @@ vfs_can_enter :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, ok := vfs.entries[p]
+	entry, ok := visible_entry_locked(vfs, p, user)
 	if !ok {
 		return .Not_Found
 	}
 	if entry.type != .Directory {
 		return .Not_A_Directory
 	}
-	if !can_read_entry(entry, user) {
-		return .Not_Found
-	}
 	return .None
 }
 
-vfs_is_dir :: proc(vfs: ^VFS, p: string) -> bool {
+vfs_is_dir :: proc(vfs: ^VFS, p: string, user: string) -> bool {
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
-	entry, ok := vfs.entries[p]
+	entry, ok := visible_entry_locked(vfs, p, user)
 	return ok && entry.type == .Directory
 }
 
@@ -811,11 +860,8 @@ vfs_stat :: proc(
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, found := vfs.entries[p]
+	entry, found := visible_entry_locked(vfs, p, user)
 	if !found {
-		return {}, false
-	}
-	if !can_read_entry(entry, user) {
 		return {}, false
 	}
 
@@ -842,15 +888,15 @@ vfs_list :: proc(
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	dir_entry, ok := vfs.entries[dir_path]
+	// Not_Found rather than Permission_Denied for a directory the user may not
+	// read: `cd` already answers that way, and two different answers for the
+	// same path told anyone which private directories exist.
+	dir_entry, ok := visible_entry_locked(vfs, dir_path, user)
 	if !ok {
 		return nil, .Not_Found
 	}
 	if dir_entry.type != .Directory {
 		return nil, .Not_A_Directory
-	}
-	if !can_read_entry(dir_entry, user) {
-		return nil, .Permission_Denied
 	}
 
 	prefix := dir_path
@@ -909,11 +955,16 @@ vfs_walk :: proc(
 	}
 
 	result := make([dynamic]string, allocator)
+	if _, ok := visible_entry_locked(vfs, root, user); !ok {
+		return result[:]
+	}
 	for key, entry in vfs.entries {
 		if key == root || !strings.has_prefix(key, prefix) {
 			continue
 		}
-		if !can_read_entry(entry, user) {
+		// The whole chain, not just the entry: a readable file under a private
+		// directory is still out of sight, and so is its name.
+		if !can_read_entry(entry, user) || !ancestors_readable_locked(vfs, key, user) {
 			continue
 		}
 		append(&result, strings.clone(key, allocator))
@@ -925,7 +976,7 @@ vfs_chmod :: proc(vfs: ^VFS, p: string, perm: VFS_Perm, user: string) -> VFS_Err
 	sync.mutex_lock(&vfs.lock)
 	defer sync.mutex_unlock(&vfs.lock)
 
-	entry, ok := vfs.entries[p]
+	entry, ok := visible_entry_locked(vfs, p, user)
 	if !ok {
 		return .Not_Found
 	}

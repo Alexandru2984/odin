@@ -77,11 +77,11 @@ test_unary :: proc(ctx: ^Cmd_Ctx, op: string, operand: string) -> bool {
 	abs := resolve_arg(ctx, operand)
 	switch op {
 	case "-e":
-		return vfs_exists(&g_vfs, abs)
+		return vfs_exists(&g_vfs, abs, ctx.user)
 	case "-f":
-		return vfs_exists(&g_vfs, abs) && !vfs_is_dir(&g_vfs, abs)
+		return vfs_exists(&g_vfs, abs, ctx.user) && !vfs_is_dir(&g_vfs, abs, ctx.user)
 	case "-d":
-		return vfs_is_dir(&g_vfs, abs)
+		return vfs_is_dir(&g_vfs, abs, ctx.user)
 	case "-s":
 		content, ok := vfs_read(&g_vfs, abs, ctx.user, context.temp_allocator)
 		return ok && len(content) > 0

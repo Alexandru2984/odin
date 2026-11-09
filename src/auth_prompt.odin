@@ -196,30 +196,286 @@ SECRET_COMMANDS := [?]string{"login", "register", "passwd", "su"}
 // Returns the text to remember. `history` reads back the session's own lines,
 // and a shared screen or a shoulder is enough for that to matter.
 redact_for_history :: proc(line: string, allocator := context.allocator) -> string {
-	trimmed := strings.trim_space(line)
+	return redact_command_line(line, nil, allocator)
+}
 
-	space := strings.index_any(trimmed, " \t")
-	if space < 0 {
-		return strings.clone(trimmed, allocator) // bare command, nothing to hide
-	}
+// Rewrites a command line so no credential typed inline survives it.
+//
+// This is the text every *other* user can see, not just history: `ps -a` lists
+// every session's processes, and a finished one lingers there for a minute.
+// The process table used to record the raw line, so `login alice hunter2`
+// handed alice's password to anyone who ran `ps -a` within the next 60
+// seconds — and the history redaction it sat beside only ever looked at the
+// first word, so `true && login alice hunter2` was stored in the clear too.
+//
+// The scan follows the shell's own idea of where a command starts: the start
+// of the line, after `;`, `&&`, `||`, `|` and `&`, and inside `$( )`. Quotes
+// are honoured, so a password containing a separator cannot split itself into
+// a "next command" that is shown. Anything this cannot resolve is redacted
+// rather than shown: a command word built from a variable, an alias that
+// expands to a credential command, an `alias` whose body mentions one, and an
+// unterminated quote all fail closed.
+//
+// `aliases` may be nil, in which case alias names are taken at face value.
+redact_command_line :: proc(
+	line: string,
+	aliases: ^map[string]string,
+	allocator := context.allocator,
+) -> string {
+	s := strings.trim_space(line)
+	b := strings.builder_make(allocator)
 
-	name := strings.to_lower(trimmed[:space], context.temp_allocator)
-	for secret in SECRET_COMMANDS {
-		if name != secret {
+	i := 0
+	depth := 0 // open `$(` levels, so `)` only ends a command inside one
+	for i < len(s) {
+		for i < len(s) && is_blank(s[i]) {
+			strings.write_byte(&b, s[i])
+			i += 1
+		}
+		if i >= len(s) {
+			break
+		}
+
+		// A separator with no command in front of it (`;;`, a leading `|`):
+		// copy it and look for the next command.
+		if n := redact_separator_len(s, i, depth); n > 0 {
+			depth = redact_track_depth(s[i:i + n], depth)
+			strings.write_string(&b, s[i:i + n])
+			i += n
 			continue
 		}
 
-		rest := strings.trim_space(trimmed[space:])
-		// The username is not a secret and is useful in history; anything after
-		// it is.
-		if user_end := strings.index_any(rest, " \t"); user_end > 0 {
-			return strings.concatenate(
-				{trimmed[:space], " ", rest[:user_end], " ********"},
-				allocator,
-			)
+		word_end := redact_scan_word(s, i, depth)
+		word := s[i:word_end]
+		seg_end := redact_segment_end(s, word_end, depth)
+
+		strings.write_string(&b, word)
+		switch redact_policy(word, s[word_end:seg_end], aliases) {
+		case .Show:
+			strings.write_string(&b, s[word_end:seg_end])
+		case .Keep_First:
+			// login/register: the username is not a secret and is useful to
+			// see; whatever follows it is.
+			j := word_end
+			for j < seg_end && is_blank(s[j]) {
+				j += 1
+			}
+			first_end := min(redact_scan_word(s, j, depth), seg_end)
+			k := first_end
+			for k < seg_end && is_blank(s[k]) {
+				k += 1
+			}
+			if k < seg_end {
+				strings.write_string(&b, s[word_end:first_end])
+				strings.write_string(&b, " ********")
+				if seg_end < len(s) {
+					strings.write_byte(&b, ' ')
+				}
+			} else {
+				strings.write_string(&b, s[word_end:seg_end])
+			}
+		case .Hide_All:
+			if seg_end > word_end && len(strings.trim_space(s[word_end:seg_end])) > 0 {
+				strings.write_string(&b, " ********")
+				if seg_end < len(s) {
+					strings.write_byte(&b, ' ')
+				}
+			}
 		}
-		return strings.clone(trimmed, allocator)
+		i = seg_end
 	}
 
-	return strings.clone(trimmed, allocator)
+	return strings.to_string(b)
+}
+
+@(private = "file")
+Redact_Policy :: enum {
+	Show,
+	Keep_First, // show the first argument, hide the rest
+	Hide_All,
+}
+
+@(private = "file")
+is_blank :: proc(c: byte) -> bool {
+	return c == ' ' || c == '\t'
+}
+
+@(private = "file")
+is_secret_command :: proc(name: string) -> bool {
+	lower := strings.to_lower(name, context.temp_allocator)
+	for secret in SECRET_COMMANDS {
+		if lower == secret {
+			return true
+		}
+	}
+	return false
+}
+
+// The command word with its quoting removed, the way the lexer will see it.
+@(private = "file")
+redact_unquote :: proc(word: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< len(word) {
+		c := word[i]
+		if c != '\'' && c != '"' && c != '\\' {
+			strings.write_byte(&b, c)
+		}
+	}
+	return strings.to_string(b)
+}
+
+@(private = "file")
+redact_policy :: proc(word: string, rest: string, aliases: ^map[string]string) -> Redact_Policy {
+	name := redact_unquote(word)
+
+	// A command word assembled from a variable or a substitution could be
+	// anything, including `login`.
+	if strings.contains_any(name, "$`") {
+		return .Keep_First
+	}
+
+	if aliases != nil {
+		if body, ok := aliases[name]; ok {
+			first := strings.trim_space(body)
+			if sp := strings.index_any(first, " \t"); sp >= 0 {
+				first = first[:sp]
+			}
+			if is_secret_command(redact_unquote(first)) {
+				return .Hide_All
+			}
+		}
+	}
+
+	lower := strings.to_lower(name, context.temp_allocator)
+	switch lower {
+	case "login", "register", "su":
+		return .Keep_First
+	case "passwd":
+		// Both arguments are passwords: the old one is exactly as secret as
+		// the new one.
+		return .Hide_All
+	case "alias":
+		// `alias l='login alice hunter2'` carries the credential in its body.
+		lowered := strings.to_lower(rest, context.temp_allocator)
+		for secret in SECRET_COMMANDS {
+			if strings.contains(lowered, secret) {
+				return .Hide_All
+			}
+		}
+	}
+	return .Show
+}
+
+// Length of a command separator at s[i], or 0. `)` only counts while inside a
+// `$( )`, so a stray parenthesis in a password does not end the command.
+@(private = "file")
+redact_separator_len :: proc(s: string, i: int, depth: int) -> int {
+	c := s[i]
+	switch c {
+	case ';', '\n', '`':
+		return 1
+	case '|', '&':
+		if i + 1 < len(s) && s[i + 1] == c {
+			return 2
+		}
+		return 1
+	case '$':
+		if i + 1 < len(s) && s[i + 1] == '(' {
+			return 2
+		}
+	case ')':
+		if depth > 0 {
+			return 1
+		}
+	}
+	return 0
+}
+
+@(private = "file")
+redact_track_depth :: proc(sep: string, depth: int) -> int {
+	switch sep {
+	case "$(":
+		return depth + 1
+	case ")":
+		return max(depth - 1, 0)
+	}
+	return depth
+}
+
+// End of the word starting at s[i]: the next unquoted blank or separator.
+@(private = "file")
+redact_scan_word :: proc(s: string, i: int, depth: int) -> int {
+	j := i
+	quote: byte = 0
+	for j < len(s) {
+		c := s[j]
+		if quote != 0 {
+			// Substitution still happens inside double quotes, so a command
+			// can start there too.
+			if quote == '"' && (c == '`' || (c == '$' && j + 1 < len(s) && s[j + 1] == '(')) {
+				break
+			}
+			if c == quote {
+				quote = 0
+			} else if c == '\\' && quote == '"' && j + 1 < len(s) {
+				j += 1
+			}
+			j += 1
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			j += 1
+			continue
+		}
+		if c == '\\' && j + 1 < len(s) {
+			j += 2
+			continue
+		}
+		if is_blank(c) || redact_separator_len(s, j, depth) > 0 {
+			break
+		}
+		j += 1
+	}
+	return j
+}
+
+// End of the command that continues at s[i]: the next unquoted separator, or
+// the end of the line. An unterminated quote runs to the end, which for a
+// credential command means everything after it is hidden.
+@(private = "file")
+redact_segment_end :: proc(s: string, i: int, depth: int) -> int {
+	j := i
+	quote: byte = 0
+	for j < len(s) {
+		c := s[j]
+		if quote != 0 {
+			// Substitution still happens inside double quotes, so a command
+			// can start there too.
+			if quote == '"' && (c == '`' || (c == '$' && j + 1 < len(s) && s[j + 1] == '(')) {
+				break
+			}
+			if c == quote {
+				quote = 0
+			} else if c == '\\' && quote == '"' && j + 1 < len(s) {
+				j += 1
+			}
+			j += 1
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			j += 1
+			continue
+		}
+		if c == '\\' && j + 1 < len(s) {
+			j += 2
+			continue
+		}
+		if redact_separator_len(s, j, depth) > 0 {
+			break
+		}
+		j += 1
+	}
+	return j
 }

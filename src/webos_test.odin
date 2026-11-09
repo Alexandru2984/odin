@@ -145,6 +145,112 @@ test_history_redaction_hides_passwords :: proc(t: ^testing.T) {
 	testing.expect_value(t, redact_for_history("login", context.temp_allocator), "login")
 }
 
+// Every one of these used to reach `ps -a` — visible to every other session —
+// or history with the password intact.
+@(test)
+test_redaction_covers_every_command_position :: proc(t: ^testing.T) {
+	hidden :: proc(t: ^testing.T, line: string, secret: string, loc := #caller_location) {
+		got := redact_command_line(line, nil, context.temp_allocator)
+		testing.expectf(t, !strings.contains(got, secret), "%q leaked %q as %q", line, secret, got, loc = loc)
+	}
+
+	hidden(t, "true && login alice hunter2", "hunter2")
+	hidden(t, "echo hi; login alice hunter2", "hunter2")
+	hidden(t, "false || register bob s3cretpw", "s3cretpw")
+	hidden(t, "echo x | login alice hunter2", "hunter2")
+	hidden(t, "login alice hunter2 &", "hunter2")
+	hidden(t, "echo $(login alice hunter2)", "hunter2")
+	hidden(t, `echo "$(login alice hunter2)"`, "hunter2")
+	hidden(t, "LOGIN alice hunter2", "hunter2")
+	hidden(t, "'login' alice hunter2", "hunter2")
+	// A separator inside a quoted password must not end the command early and
+	// expose the rest as if it were the next one.
+	hidden(t, "login alice 'pa;ss word'", "ss word")
+	hidden(t, "login alice 'pa;ss", "ss")
+	// passwd takes two passwords; the old one is no less secret.
+	hidden(t, "passwd oldsecret newsecret", "oldsecret")
+	// A command word built from a variable could be anything.
+	hidden(t, "$CMD alice hunter2", "hunter2")
+	// The credential can live in an alias body.
+	hidden(t, "alias l='login alice hunter2'", "hunter2")
+
+	// The username is not a secret and stays readable.
+	got := redact_command_line("true && login alice hunter2", nil, context.temp_allocator)
+	testing.expect(t, strings.contains(got, "login alice"), got)
+
+	// Ordinary lines are untouched, separators and all.
+	testing.expect_value(
+		t,
+		redact_command_line("cat a | grep b && echo 'x;y'", nil, context.temp_allocator),
+		"cat a | grep b && echo 'x;y'",
+	)
+}
+
+@(test)
+test_redaction_follows_aliases :: proc(t: ^testing.T) {
+	aliases := make(map[string]string, context.temp_allocator)
+	aliases["l"] = "login"
+	aliases["ll"] = "ls -l"
+
+	got := redact_command_line("l alice hunter2", &aliases, context.temp_allocator)
+	testing.expect(t, !strings.contains(got, "hunter2"), got)
+
+	testing.expect_value(
+		t,
+		redact_command_line("ll /tmp", &aliases, context.temp_allocator),
+		"ll /tmp",
+	)
+}
+
+// ---------------------------------------------------------------------------
+// Subtree permissions
+// ---------------------------------------------------------------------------
+
+// A private directory protects everything below it, not just its own listing.
+@(test)
+test_private_directory_hides_its_subtree :: proc(t: ^testing.T) {
+	vfs: VFS
+	vfs_init(&vfs)
+	defer vfs_destroy(&vfs)
+
+	testing.expect_value(t, vfs_mkdir(&vfs, "/tmp/vault", "alice"), VFS_Error.None)
+	testing.expect_value(t, vfs_write(&vfs, "/tmp/vault/plan.txt", "topsecret", "alice"), VFS_Error.None)
+	testing.expect_value(t, vfs_chmod(&vfs, "/tmp/vault", .Private, "alice"), VFS_Error.None)
+
+	// The owner still sees everything.
+	content, ok := vfs_read(&vfs, "/tmp/vault/plan.txt", "alice", context.temp_allocator)
+	testing.expect(t, ok && content == "topsecret", "owner reads their own file")
+
+	// Nobody else can read the file, even though the file itself is not private.
+	_, ok = vfs_read(&vfs, "/tmp/vault/plan.txt", "bob", context.temp_allocator)
+	testing.expect(t, !ok, "file under a private directory is unreadable")
+	_, ok = vfs_read(&vfs, "/tmp/vault/plan.txt", "", context.temp_allocator)
+	testing.expect(t, !ok, "and unreadable to guests")
+
+	// ...nor learn that it exists, by any route.
+	testing.expect(t, !vfs_exists(&vfs, "/tmp/vault/plan.txt", "bob"), "exists answers as bob sees it")
+	testing.expect(t, !vfs_exists(&vfs, "/tmp/vault", "bob"), "the private dir is invisible too")
+	testing.expect(t, !vfs_is_dir(&vfs, "/tmp/vault", "bob"), "is_dir answers as bob sees it")
+	_, stat_ok := vfs_stat(&vfs, "/tmp/vault/plan.txt", "bob", context.temp_allocator)
+	testing.expect(t, !stat_ok, "stat hides it")
+
+	walked := vfs_walk(&vfs, "/tmp", "bob", context.temp_allocator)
+	for p in walked {
+		testing.expect(t, !strings.has_prefix(p, "/tmp/vault"), p)
+	}
+
+	// Listing a private directory says the same thing `cd` does.
+	_, list_err := vfs_list(&vfs, "/tmp/vault", "bob", context.temp_allocator)
+	testing.expect_value(t, list_err, VFS_Error.Not_Found)
+	testing.expect_value(t, vfs_can_enter(&vfs, "/tmp/vault", "bob"), VFS_Error.Not_Found)
+
+	// Writes are refused without confirming the path exists.
+	testing.expect_value(t, vfs_write(&vfs, "/tmp/vault/plan.txt", "x", "bob"), VFS_Error.Not_Found)
+	testing.expect_value(t, vfs_append(&vfs, "/tmp/vault/plan.txt", "x", "bob"), VFS_Error.Not_Found)
+	testing.expect_value(t, vfs_rm(&vfs, "/tmp/vault/plan.txt", "bob"), VFS_Error.Not_Found)
+	testing.expect_value(t, vfs_mkdir(&vfs, "/tmp/vault/sub", "bob"), VFS_Error.Not_Found)
+}
+
 // ---------------------------------------------------------------------------
 // Shell lexing
 // ---------------------------------------------------------------------------

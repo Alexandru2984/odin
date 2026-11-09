@@ -663,10 +663,16 @@ shell_run :: proc(c: ^Client, line: string) {
 
 	// A foreground line is a process too, so `ps` shows what the machine is
 	// doing and a disconnect can stop work that is still running.
+	// Every session can read this through `ps -a`, so it is the redacted line,
+	// never the raw one. See redact_command_line.
 	pid := proc_begin(
 		c.id,
 		client_get_name(c, context.temp_allocator),
-		sanitize_text(line, 80, context.temp_allocator),
+		sanitize_text(
+			redact_command_line(line, &c.aliases, context.temp_allocator),
+			80,
+			context.temp_allocator,
+		),
 		false,
 	)
 
@@ -1170,7 +1176,7 @@ read_redirect :: proc(c: ^Client, target: string) -> (content: string, ok: bool)
 	if !read_ok {
 		// Same distinction the file-reading commands make, so `< somedir` and
 		// `cat somedir` do not explain themselves differently.
-		reason := vfs_is_dir(&g_vfs, abs) ? VFS_Error.Is_A_Directory : VFS_Error.Not_Found
+		reason := vfs_is_dir(&g_vfs, abs, user) ? VFS_Error.Is_A_Directory : VFS_Error.Not_Found
 		client_sendf(
 			c,
 			"\x1b[31m%s: %s\x1b[0m\r\n",

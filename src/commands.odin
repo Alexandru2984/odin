@@ -173,7 +173,7 @@ gather_input :: proc(
 		abs := resolve_arg(ctx, f)
 		text, read_ok := vfs_read(&g_vfs, abs, user, context.temp_allocator)
 		if !read_ok {
-			if vfs_is_dir(&g_vfs, abs) {
+			if vfs_is_dir(&g_vfs, abs, user) {
 				errf(ctx, "%s: %s: %s\n", name, f, vfs_error_string(.Is_A_Directory))
 			} else {
 				errf(ctx, "%s: %s: %s\n", name, f, vfs_error_string(.Not_Found))
@@ -286,7 +286,7 @@ cmd_ls :: proc(ctx: ^Cmd_Ctx, args: []string) {
 
 	for t in targets {
 		abs := resolve_arg(ctx, t)
-		if vfs_is_dir(&g_vfs, abs) {
+		if vfs_is_dir(&g_vfs, abs, ctx.user) {
 			append(&dirs, abs)
 			continue
 		}
@@ -530,7 +530,7 @@ cmd_touch :: proc(ctx: ^Cmd_Ctx, args: []string) {
 
 	for t in args {
 		abs := resolve_arg(ctx, t)
-		if vfs_exists(&g_vfs, abs) {
+		if vfs_exists(&g_vfs, abs, user) {
 			continue
 		}
 		if err := vfs_write(&g_vfs, abs, "", user); err != .None {
@@ -600,7 +600,7 @@ cmd_cp :: proc(ctx: ^Cmd_Ctx, args: []string) {
 
 	// Copying onto a directory means "into" it, as in a real shell.
 	final := dst
-	if vfs_is_dir(&g_vfs, dst) {
+	if vfs_is_dir(&g_vfs, dst, user) {
 		final = path.join({dst, path.base(src)}, context.temp_allocator)
 	}
 
@@ -626,7 +626,7 @@ cmd_mv :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	}
 
 	final := dst
-	if vfs_is_dir(&g_vfs, dst) {
+	if vfs_is_dir(&g_vfs, dst, user) {
 		final = path.join({dst, path.base(src)}, context.temp_allocator)
 	}
 
@@ -698,7 +698,7 @@ cmd_tree :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	if len(args) > 0 {
 		root = resolve_arg(ctx, args[0])
 	}
-	if !vfs_is_dir(&g_vfs, root) {
+	if !vfs_is_dir(&g_vfs, root, ctx.user) {
 		errf(ctx, "tree: %s: %s\n", root, vfs_error_string(.Not_A_Directory))
 		return
 	}
@@ -719,7 +719,7 @@ cmd_tree :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		indent := strings.repeat("  ", depth, context.temp_allocator)
 		name := path.base(p)
 
-		if vfs_is_dir(&g_vfs, p) {
+		if vfs_is_dir(&g_vfs, p, user) {
 			outf(ctx, "%s|- \x1b[1;34m%s\x1b[0m/\n", indent, name)
 			dirs += 1
 		} else {

@@ -325,7 +325,11 @@ proc_spawn :: proc(c: ^Client, line: string) -> (pid: int, err: string) {
 		return 0, "the server is already running as many background jobs as it will"
 	}
 
-	display := sanitize_text(line, 80, context.temp_allocator)
+	display := sanitize_text(
+		redact_command_line(line, &c.aliases, context.temp_allocator),
+		80,
+		context.temp_allocator,
+	)
 	new_pid := proc_begin(c.id, client_get_name(c, context.temp_allocator), display, true)
 
 	// The job outlives the reader thread's view of the session, so it takes
@@ -386,7 +390,7 @@ job_thread :: proc(raw: rawptr) {
 			job.client,
 			"\r\n\x1b[90m[%d] done: %s\x1b[0m\r\n",
 			job.pid,
-			sanitize_text(job.line, 60, context.temp_allocator),
+			sanitize_text(redact_for_history(job.line, context.temp_allocator), 60, context.temp_allocator),
 		)
 	}
 

@@ -463,7 +463,7 @@ history_add :: proc(c: ^Client, line: string) {
 	// `login alice hunter2` must not be recallable with the Up arrow, nor
 	// printable by `history`. What gets stored is the command and the username
 	// with the credential replaced.
-	entry := redact_for_history(line)
+	entry := redact_command_line(line, &c.aliases)
 
 	// Skip consecutive duplicates, like a shell's HISTCONTROL=ignoredups.
 	if len(c.history) > 0 && c.history[len(c.history) - 1] == entry {

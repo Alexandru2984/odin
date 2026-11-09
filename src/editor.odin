@@ -65,7 +65,7 @@ cmd_edit :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		errf(ctx, "edit: %s: %s\n", args[0], vfs_error_string(err))
 		return
 	}
-	if vfs_is_dir(&g_vfs, abs) {
+	if vfs_is_dir(&g_vfs, abs, client_get_user(c, context.temp_allocator)) {
 		errf(ctx, "edit: %s: %s\n", args[0], vfs_error_string(.Is_A_Directory))
 		return
 	}
@@ -93,7 +93,7 @@ cmd_edit :: proc(ctx: ^Cmd_Ctx, args: []string) {
 			}
 		}
 		ed.message = strings.clone(fmt.tprintf("%d lines", len(ed.lines)))
-	} else if vfs_exists(&g_vfs, abs) {
+	} else if vfs_exists(&g_vfs, abs, user) {
 		// It exists but could not be read, which means it is not ours to see.
 		ed.readonly = true
 		ed.message = strings.clone("permission denied")
