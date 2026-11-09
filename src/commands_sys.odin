@@ -278,6 +278,7 @@ finish_register :: proc(ctx: ^Cmd_Ctx, name: string, password: string) {
 	client_set_user(c, canon)
 	client_set_name(c, name)
 	client_set_cwd(c, home)
+	reclaim_nickname(name, c.id)
 
 	log_security("register", c, name, true)
 	outf(ctx, "\x1b[32mwelcome, %s\x1b[0m — your home is %s\n", name, home)
@@ -335,10 +336,76 @@ finish_login :: proc(ctx: ^Cmd_Ctx, name: string, password: string) {
 	client_set_user(c, canon)
 	client_set_name(c, display)
 	client_set_cwd(c, home)
+	reclaim_nickname(display, c.id)
 
 	log_security("login", c, display, true)
 	outf(ctx, "\x1b[32mlogged in as %s\x1b[0m\n", display)
 	announce_login(c, display, "logged in")
+}
+
+// Whether `name` has the shape of a default guest name: "guest" and digits.
+is_guest_number_name :: proc(name: string) -> bool {
+	lower := strings.to_lower(name, context.temp_allocator)
+	if !strings.has_prefix(lower, "guest") || len(lower) == len("guest") {
+		return false
+	}
+	for i in len("guest") ..< len(lower) {
+		if lower[i] < '0' || lower[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether a session other than `self_id` currently goes by `name`.
+name_in_use_by_other :: proc(name: string, self_id: int) -> bool {
+	sync.mutex_lock(&g_clients_lock)
+	defer sync.mutex_unlock(&g_clients_lock)
+	for other in g_clients {
+		if other.id == self_id {
+			continue
+		}
+		sync.mutex_lock(&other.state_lock)
+		same := strings.equal_fold(other.name, name)
+		sync.mutex_unlock(&other.state_lock)
+		if same {
+			return true
+		}
+	}
+	return false
+}
+
+// Takes `name` back from any guest using it as a nickname.
+//
+// A guest may pick any free name, and the account of that name can be
+// registered afterwards. Left alone, the guest would keep receiving every
+// `msg` sent to the new account, because delivery is by name.
+reclaim_nickname :: proc(name: string, owner_id: int) {
+	squatters := make([dynamic]^Client, context.temp_allocator)
+
+	sync.mutex_lock(&g_clients_lock)
+	defer sync.mutex_unlock(&g_clients_lock)
+
+	for other in g_clients {
+		if other.id == owner_id {
+			continue
+		}
+		sync.mutex_lock(&other.state_lock)
+		taken := len(other.user) == 0 && strings.equal_fold(other.name, name)
+		sync.mutex_unlock(&other.state_lock)
+		if taken {
+			append(&squatters, other)
+		}
+	}
+	// Lock order is g_clients_lock -> state_lock -> out_lock, which both
+	// calls below follow.
+	for other in squatters {
+		client_set_name(other, fmt.tprintf("guest%d", other.id))
+		client_send_notice(
+			other,
+			"\x1b[33m*\x1b[0m your nickname now belongs to a registered account; you are a guest again\r\n",
+		)
+	}
 }
 
 // Spends the caller's address-wide budget. See auth_guard.odin.
@@ -499,6 +566,17 @@ cmd_name :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	// A guest must not be able to take the name of a registered account.
 	if auth_exists(&g_users, requested) {
 		errf(ctx, "name: that name belongs to a registered account\n")
+		return
+	}
+	// Nor anyone else's who is online: `msg` delivers to every session with
+	// the name, so a duplicate would receive the other person's messages.
+	// The guestN names are spoken for by the sessions they number.
+	if is_guest_number_name(requested) && !strings.equal_fold(requested, fmt.tprintf("guest%d", c.id)) {
+		errf(ctx, "name: guestN names are reserved for sessions\n")
+		return
+	}
+	if name_in_use_by_other(requested, c.id) {
+		errf(ctx, "name: someone online is already called that\n")
 		return
 	}
 

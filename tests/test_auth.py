@@ -93,6 +93,32 @@ t, _ = s.cmd("register fresh01 freshpass123", 2.0)
 check("a different address can still sign up", "welcome" in strip_ansi(t), strip_ansi(t)[:200])
 s.close()
 
+# --- nicknames cannot be used to intercept messages ---------------------------
+squat = session("10.0.5.1")
+t, _ = squat.cmd("name erin", 0.6)
+check("a guest may take a free nickname", "you are now" in strip_ansi(t), strip_ansi(t)[:200])
+
+other = session("10.0.5.2")
+t, _ = other.cmd("name erin", 0.6)
+check("a nickname in use online is refused", "already called that" in strip_ansi(t), strip_ansi(t)[:200])
+t, _ = other.cmd("name guest1", 0.6)
+check("guestN names are reserved", "reserved" in strip_ansi(t), strip_ansi(t)[:200])
+
+real = session("10.0.5.3")
+real.cmd("register erin erinpass1234", 2.0)
+seen, _ = squat.drain(0.6)
+check("registering takes the nickname back from the guest",
+      "belongs to a registered account" in strip_ansi(seen), strip_ansi(seen)[:200])
+other.cmd("msg erin hello-erin", 0.6)
+got_squat, _ = squat.drain(0.6)
+got_real, _ = real.drain(0.6)
+check("a message for the account reaches the account", "hello-erin" in strip_ansi(got_real),
+      strip_ansi(got_real)[:200])
+check("and not the former squatter", "hello-erin" not in strip_ansi(got_squat),
+      strip_ansi(got_squat)[:200])
+for x in (squat, other, real):
+    x.close()
+
 print()
 if fails:
     print(f"{len(fails)} FAILED: {', '.join(fails)}")

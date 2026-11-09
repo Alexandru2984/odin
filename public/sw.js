@@ -11,7 +11,7 @@
    network-first, so a deploy takes effect on the next load.
 --------------------------------------------------------------------------- */
 
-const VERSION = 'webos-v3';
+const VERSION = 'webos-v4';
 const SHELL = [
   '/',
   '/style.css',
@@ -75,21 +75,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Everything else is a versioned-by-deploy static asset: serve it from the
-  // cache when present, and refresh the entry in the background.
+  // Everything else: network first as well, with the cache as the offline
+  // fallback. Assets are not fingerprinted, so cache-first served the previous
+  // deploy's app.js under the new index.html for a whole page load — a page
+  // and a script from two different releases. A terminal needs the network
+  // anyway; the cache only has to make a reload survive a dropped connection.
   event.respondWith(
-    caches.match(request).then((hit) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(VERSION).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => hit);
-
-      return hit || network;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const copy = response.clone();
+          caches.open(VERSION).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });

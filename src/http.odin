@@ -337,7 +337,12 @@ http_serve_static :: proc(socket: net.TCP_Socket, target: string, head_only: boo
 	// index.html changes with every deploy; hashed-in-name assets do not, but
 	// nothing here is fingerprinted yet, so keep revalidation cheap instead of
 	// caching aggressively and serving a stale terminal.
-	cache := "Cache-Control: no-cache\r\n"
+	//
+	// no-transform on the page itself: it stops the CDN from rewriting it.
+	// Cloudflare injected its analytics beacon and an inline script into every
+	// response, which the CSP then blocked — two console errors on every load,
+	// and a third party's script tag in a page that handles passwords.
+	cache := "Cache-Control: no-cache, no-transform\r\n"
 	if !strings.has_suffix(file_path, ".html") {
 		cache = "Cache-Control: public, max-age=3600\r\n"
 	}
