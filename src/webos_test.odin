@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 
@@ -724,4 +725,81 @@ test_auth_lock_backoff :: proc(t: ^testing.T) {
 	testing.expect_value(t, auth_lock_seconds(AUTH_LOCK_THRESHOLD + 1), AUTH_LOCK_BASE_SECONDS * 2)
 	// Capped: anyone can type a victim's name, so the lock must stay short.
 	testing.expect_value(t, auth_lock_seconds(1000), AUTH_LOCK_MAX_SECONDS)
+}
+
+// ---------------------------------------------------------------------------
+// Quotas and /tmp expiry
+// ---------------------------------------------------------------------------
+
+@(test)
+test_guest_pool_is_bounded :: proc(t: ^testing.T) {
+	vfs: VFS
+	vfs_init(&vfs)
+	defer vfs_destroy(&vfs)
+
+	// Guests share one pool, far below the global ceiling.
+	big := strings.repeat("x", VFS_MAX_FILE_SIZE, context.temp_allocator)
+	written := 0
+	last := VFS_Error.None
+	for i in 0 ..< VFS_GUEST_MAX_BYTES / VFS_MAX_FILE_SIZE + 4 {
+		name := fmt.tprintf("/tmp/fill%d", i)
+		last = vfs_write(&vfs, name, big, "")
+		if last != .None {
+			break
+		}
+		written += 1
+	}
+	testing.expect_value(t, last, VFS_Error.Quota_User)
+	testing.expect(t, written * VFS_MAX_FILE_SIZE <= VFS_GUEST_MAX_BYTES, "guest pool respected")
+
+	// A registered user still has room after the guests ran out.
+	testing.expect_value(t, vfs_write(&vfs, "/tmp/mine", big, "alice"), VFS_Error.None)
+
+	// And their own ceiling is enforced on bytes, not just on entry count.
+	alice_err := VFS_Error.None
+	for i in 0 ..< VFS_MAX_PER_USER_BYTES / VFS_MAX_FILE_SIZE + 4 {
+		alice_err = vfs_write(&vfs, fmt.tprintf("/tmp/a%d", i), big, "alice")
+		if alice_err != .None {
+			break
+		}
+	}
+	testing.expect_value(t, alice_err, VFS_Error.Quota_User)
+
+	// Deleting returns the space to whoever owned it.
+	testing.expect_value(t, vfs_rm(&vfs, "/tmp/fill0", ""), VFS_Error.None)
+	testing.expect_value(t, vfs_write(&vfs, "/tmp/again", big, ""), VFS_Error.None)
+}
+
+@(test)
+test_tmp_sweep_removes_only_stale_entries :: proc(t: ^testing.T) {
+	vfs: VFS
+	vfs_init(&vfs)
+	defer vfs_destroy(&vfs)
+
+	vfs_mkdir(&vfs, "/tmp/old", "")
+	vfs_write(&vfs, "/tmp/old/a.txt", "a", "")
+	vfs_mkdir(&vfs, "/tmp/mixed", "")
+	vfs_write(&vfs, "/tmp/mixed/stale.txt", "s", "")
+	vfs_write(&vfs, "/tmp/mixed/fresh.txt", "f", "")
+	vfs_write(&vfs, "/pub/keep.txt", "k", "")
+
+	// Age everything, then freshen one file.
+	now := unix_now() + TMP_MAX_AGE_SECONDS + 10
+	for key, entry in vfs.entries {
+		e := entry
+		e.modified = 0
+		vfs.entries[key] = e
+	}
+	fresh := vfs.entries["/tmp/mixed/fresh.txt"]
+	fresh.modified = now
+	vfs.entries["/tmp/mixed/fresh.txt"] = fresh
+
+	removed := vfs_sweep_tmp(&vfs, now)
+	testing.expect_value(t, removed, 3) // old/a.txt, old/, mixed/stale.txt
+
+	testing.expect(t, !vfs_exists(&vfs, "/tmp/old", ""), "empty stale dir removed")
+	testing.expect(t, vfs_exists(&vfs, "/tmp/mixed/fresh.txt", ""), "fresh file kept")
+	testing.expect(t, vfs_exists(&vfs, "/tmp/mixed", ""), "dir holding something fresh kept")
+	testing.expect(t, vfs_exists(&vfs, "/tmp", ""), "/tmp itself is never swept")
+	testing.expect(t, vfs_exists(&vfs, "/pub/keep.txt", ""), "only /tmp is swept")
 }

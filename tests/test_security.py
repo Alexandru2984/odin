@@ -235,6 +235,20 @@ try:
 except Exception as exc:  # noqa: BLE001
     check("bogus X-Real-IP still connects (falls back to peer)", False, str(exc))
 
+# --- one command cannot create unlimited entries ------------------------------
+# touch with 64 names used to create all 64 for a single command's budget.
+flood = WS(port=PORT)
+flood.drain(0.4)
+names = " ".join(f"/tmp/flood{i}" for i in range(60))
+t, _ = flood.cmd(f"touch {names}", 1.0)
+check("touch is throttled per file created", "slow down" in strip_ansi(t), strip_ansi(t)[:200])
+t, _ = flood.cmd("ls /tmp | grep -c flood", 0.8)
+created = [int(x) for x in strip_ansi(t).split() if x.isdigit()]
+check("a single touch cannot create 60 entries", bool(created) and created[0] < 60, strip_ansi(t)[:200])
+t, _ = flood.cmd("df", 0.6)
+check("df reports the guest pool", "guest pool" in strip_ansi(t), strip_ansi(t)[:300])
+flood.close()
+
 for sess in (w, w2, w3):
     sess.close()
 

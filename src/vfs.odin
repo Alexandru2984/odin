@@ -1,6 +1,7 @@
 package main
 
 import path "core:path/slashpath"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 
@@ -40,8 +41,15 @@ VFS :: struct {
 	lock:        sync.Mutex,
 	entries:     map[string]VFS_Entry, // keys are owned
 	total_bytes: int,
-	per_user:    map[string]int, // owned keys; entries attributed per owner
+	// Usage per owner, owned keys. The empty owner is tracked too: it is the
+	// shared pool every guest writes into, alongside the few system entries.
+	per_user:    map[string]VFS_Owner_Usage,
 	dirty:       bool,           // set on mutation, cleared by the snapshotter
+}
+
+VFS_Owner_Usage :: struct {
+	entries: int,
+	bytes:   int,
 }
 
 VFS_Error :: enum {
@@ -107,7 +115,7 @@ vfs_error_string :: proc(e: VFS_Error) -> string {
 
 vfs_init :: proc(vfs: ^VFS) {
 	vfs.entries = make(map[string]VFS_Entry)
-	vfs.per_user = make(map[string]int)
+	vfs.per_user = make(map[string]VFS_Owner_Usage)
 	vfs.total_bytes = 0
 
 	now := unix_now()
@@ -146,6 +154,7 @@ vfs_seed_dir :: proc(vfs: ^VFS, p: string, perm: VFS_Perm, now: i64) {
 		created  = now,
 		modified = now,
 	}
+	usage_add(vfs, "", 1, 0)
 }
 
 @(private = "file")
@@ -159,6 +168,7 @@ vfs_seed_file :: proc(vfs: ^VFS, p: string, content: string, perm: VFS_Perm, now
 		modified = now,
 	}
 	vfs.total_bytes += len(content)
+	usage_add(vfs, "", 1, len(content))
 }
 
 vfs_destroy :: proc(vfs: ^VFS) {
@@ -314,34 +324,56 @@ can_write_dir_locked :: proc(vfs: ^VFS, dir_path: string, user: string) -> bool 
 // Quota accounting
 // ---------------------------------------------------------------------------
 
-@(private = "file")
-user_count_add :: proc(vfs: ^VFS, user: string, delta: int) {
-	if len(user) == 0 {
-		return
-	}
-	n, ok := vfs.per_user[user]
-	if !ok {
-		if delta <= 0 {
-			return
+// Adjusts what `owner` is charged for. Package-visible so a snapshot load can
+// rebuild the table with exactly the rule the live operations use.
+usage_add :: proc(vfs: ^VFS, owner: string, entries: int, bytes: int) {
+	u, ok := vfs.per_user[owner]
+	u.entries += entries
+	u.bytes += bytes
+	if u.entries <= 0 && u.bytes <= 0 {
+		if ok {
+			key, _ := delete_key(&vfs.per_user, owner)
+			delete(key)
 		}
-		vfs.per_user[strings.clone(user)] = delta
 		return
 	}
-	n += delta
-	if n <= 0 {
-		key, _ := delete_key(&vfs.per_user, user)
-		delete(key)
+	if ok {
+		vfs.per_user[owner] = u
 	} else {
-		vfs.per_user[user] = n
+		vfs.per_user[strings.clone(owner)] = u
 	}
 }
 
+// The ceilings for one owner. Guests all write as the empty owner, so theirs
+// is a shared pool — kept well under the global limits, so that however hard
+// anonymous sessions fill it, registered users always have room left.
+owner_limits :: proc(owner: string) -> (max_entries: int, max_bytes: int) {
+	if len(owner) == 0 {
+		return VFS_GUEST_MAX_ENTRIES, VFS_GUEST_MAX_BYTES
+	}
+	return VFS_MAX_PER_USER_ENTRIES, VFS_MAX_PER_USER_BYTES
+}
+
+// Whether `owner` may grow by `entries` new entries and `bytes` more content.
+//
+// Entries used to be the only per-owner limit, and guests had none: one
+// anonymous session could fill all 32 MiB, or with `touch` and 64 names a
+// command, all 20,000 entries in under a minute — after which nobody,
+// registered or not, could create anything at all.
 @(private = "file")
-check_new_entry_locked :: proc(vfs: ^VFS, user: string) -> VFS_Error {
-	if len(vfs.entries) >= VFS_MAX_ENTRIES {
+check_quota_locked :: proc(vfs: ^VFS, owner: string, entries: int, bytes: int) -> VFS_Error {
+	if entries > 0 && len(vfs.entries) + entries > VFS_MAX_ENTRIES {
 		return .Quota_Entries
 	}
-	if len(user) > 0 && vfs.per_user[user] >= VFS_MAX_PER_USER_ENTRIES {
+	if bytes > 0 && vfs.total_bytes + bytes > VFS_MAX_TOTAL_BYTES {
+		return .Quota_Bytes
+	}
+	max_entries, max_bytes := owner_limits(owner)
+	used := vfs.per_user[owner]
+	if entries > 0 && used.entries + entries > max_entries {
+		return .Quota_User
+	}
+	if bytes > 0 && used.bytes + bytes > max_bytes {
 		return .Quota_User
 	}
 	return .None
@@ -356,10 +388,8 @@ remove_entry_locked :: proc(vfs: ^VFS, p: string) {
 		return
 	}
 
-	if entry.type == .File {
-		vfs.total_bytes -= len(entry.content)
-	}
-	user_count_add(vfs, entry.owner, -1)
+	vfs.total_bytes -= len(entry.content)
+	usage_add(vfs, entry.owner, -1, -len(entry.content))
 
 	key, val := delete_key(&vfs.entries, p)
 	delete(key)
@@ -402,7 +432,7 @@ vfs_mkdir :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 	if !can_write_entry(parent_entry, user) {
 		return .Permission_Denied
 	}
-	if err := check_new_entry_locked(vfs, user); err != .None {
+	if err := check_quota_locked(vfs, user, 1, 0); err != .None {
 		return err
 	}
 
@@ -418,7 +448,7 @@ vfs_mkdir :: proc(vfs: ^VFS, p: string, user: string) -> VFS_Error {
 		created  = now,
 		modified = now,
 	}
-	user_count_add(vfs, user, 1)
+	usage_add(vfs, user, 1, 0)
 	vfs.dirty = true
 
 	return .None
@@ -448,7 +478,8 @@ vfs_mkdir_direct :: proc(p: string, user: string) -> VFS_Error {
 			delete(updated.owner)
 			updated.owner = strings.clone(user)
 			vfs.entries[p] = updated
-			user_count_add(vfs, user, 1)
+			usage_add(vfs, "", -1, 0)
+			usage_add(vfs, user, 1, 0)
 			vfs.dirty = true
 		}
 		return .Already_Exists
@@ -459,7 +490,7 @@ vfs_mkdir_direct :: proc(p: string, user: string) -> VFS_Error {
 	if !parent_ok || parent_entry.type != .Directory {
 		return .Not_Found
 	}
-	if err := check_new_entry_locked(vfs, user); err != .None {
+	if err := check_quota_locked(vfs, user, 1, 0); err != .None {
 		return err
 	}
 
@@ -471,7 +502,7 @@ vfs_mkdir_direct :: proc(p: string, user: string) -> VFS_Error {
 		created  = now,
 		modified = now,
 	}
-	user_count_add(vfs, user, 1)
+	usage_add(vfs, user, 1, 0)
 	vfs.dirty = true
 
 	return .None
@@ -505,11 +536,8 @@ vfs_write_as_owner :: proc(p: string, content: string, owner: string) -> VFS_Err
 	if p in vfs.entries {
 		return .Already_Exists
 	}
-	if err := check_new_entry_locked(vfs, owner); err != .None {
+	if err := check_quota_locked(vfs, owner, 1, len(content)); err != .None {
 		return err
-	}
-	if vfs.total_bytes + len(content) > VFS_MAX_TOTAL_BYTES {
-		return .Quota_Bytes
 	}
 
 	now := unix_now()
@@ -522,7 +550,7 @@ vfs_write_as_owner :: proc(p: string, content: string, owner: string) -> VFS_Err
 		modified = now,
 	}
 	vfs.total_bytes += len(content)
-	user_count_add(vfs, owner, 1)
+	usage_add(vfs, owner, 1, len(content))
 	vfs.dirty = true
 
 	return .None
@@ -672,9 +700,11 @@ vfs_write_locked :: proc(vfs: ^VFS, p: string, content: string, user: string) ->
 			return .Permission_Denied
 		}
 
+		// Growth is charged to the file's owner, who is who it belongs to,
+		// whoever happens to be writing to it.
 		delta := len(content) - len(existing.content)
-		if vfs.total_bytes + delta > VFS_MAX_TOTAL_BYTES {
-			return .Quota_Bytes
+		if err := check_quota_locked(vfs, existing.owner, 0, delta); err != .None {
+			return err
 		}
 
 		// Overwrite in place, keeping owner and permissions, and freeing the
@@ -686,6 +716,7 @@ vfs_write_locked :: proc(vfs: ^VFS, p: string, content: string, user: string) ->
 
 		vfs.entries[p] = updated
 		vfs.total_bytes += delta
+		usage_add(vfs, existing.owner, 0, delta)
 		vfs.dirty = true
 		return .None
 	}
@@ -694,11 +725,8 @@ vfs_write_locked :: proc(vfs: ^VFS, p: string, content: string, user: string) ->
 	if !can_write_entry(parent_entry, user) {
 		return .Permission_Denied
 	}
-	if err := check_new_entry_locked(vfs, user); err != .None {
+	if err := check_quota_locked(vfs, user, 1, len(content)); err != .None {
 		return err
-	}
-	if vfs.total_bytes + len(content) > VFS_MAX_TOTAL_BYTES {
-		return .Quota_Bytes
 	}
 
 	perm := parent_entry.perm == .Public ? VFS_Perm.Public : VFS_Perm.Owner_Only
@@ -711,7 +739,7 @@ vfs_write_locked :: proc(vfs: ^VFS, p: string, content: string, user: string) ->
 		modified = now,
 	}
 	vfs.total_bytes += len(content)
-	user_count_add(vfs, user, 1)
+	usage_add(vfs, user, 1, len(content))
 	vfs.dirty = true
 
 	return .None
@@ -994,6 +1022,12 @@ vfs_chmod :: proc(vfs: ^VFS, p: string, perm: VFS_Perm, user: string) -> VFS_Err
 	return .None
 }
 
+vfs_owner_usage :: proc(vfs: ^VFS, owner: string) -> VFS_Owner_Usage {
+	sync.mutex_lock(&vfs.lock)
+	defer sync.mutex_unlock(&vfs.lock)
+	return vfs.per_user[owner]
+}
+
 VFS_Usage :: struct {
 	entries:     int,
 	total_bytes: int,
@@ -1010,4 +1044,63 @@ vfs_usage :: proc(vfs: ^VFS) -> VFS_Usage {
 		max_entries = VFS_MAX_ENTRIES,
 		max_bytes = VFS_MAX_TOTAL_BYTES,
 	}
+}
+
+// ---------------------------------------------------------------------------
+// /tmp expiry
+// ---------------------------------------------------------------------------
+
+// Removes everything under /tmp that has not been modified for
+// TMP_MAX_AGE_SECONDS, files first and then directories that end up empty,
+// deepest first. /tmp itself always stays. Returns how many entries went.
+//
+// A directory still holding something recent survives however old it is, so
+// a sweep never removes a path out from under someone who is using it.
+vfs_sweep_tmp :: proc(vfs: ^VFS, now: i64) -> int {
+	cutoff := now - TMP_MAX_AGE_SECONDS
+
+	sync.mutex_lock(&vfs.lock)
+	defer sync.mutex_unlock(&vfs.lock)
+
+	old_files := make([dynamic]string, context.temp_allocator)
+	old_dirs := make([dynamic]string, context.temp_allocator)
+	for key, entry in vfs.entries {
+		if !strings.has_prefix(key, "/tmp/") || entry.modified >= cutoff {
+			continue
+		}
+		if entry.type == .File {
+			append(&old_files, strings.clone(key, context.temp_allocator))
+		} else {
+			append(&old_dirs, strings.clone(key, context.temp_allocator))
+		}
+	}
+
+	removed := 0
+	for key in old_files {
+		remove_entry_locked(vfs, key)
+		removed += 1
+	}
+
+	// Count what each directory under /tmp still contains.
+	children := make(map[string]int, allocator = context.temp_allocator)
+	for key in vfs.entries {
+		if strings.has_prefix(key, "/tmp/") {
+			children[path.dir(key, context.temp_allocator)] += 1
+		}
+	}
+
+	// Deepest first, so a parent is considered only after its children were.
+	slice.sort_by(old_dirs[:], proc(a, b: string) -> bool {
+		return strings.count(a, "/") > strings.count(b, "/")
+	})
+	for dir in old_dirs {
+		if children[dir] > 0 {
+			continue
+		}
+		remove_entry_locked(vfs, dir)
+		children[path.dir(dir, context.temp_allocator)] -= 1
+		removed += 1
+	}
+
+	return removed
 }

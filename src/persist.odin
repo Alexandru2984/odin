@@ -168,7 +168,7 @@ persist_load_vfs :: proc() -> bool {
 	// Build into a fresh map and swap, so a truncated or corrupt snapshot
 	// leaves the freshly seeded VFS untouched instead of half-overwritten.
 	loaded := make(map[string]VFS_Entry)
-	per_user := make(map[string]int)
+	per_user := make(map[string]VFS_Owner_Usage)
 	total := 0
 
 	ok := true
@@ -234,12 +234,10 @@ persist_load_vfs :: proc() -> bool {
 		loaded[strings.clone(key)] = entry
 		total += len(entry.content)
 
-		if len(owner) > 0 {
-			if n, exists := per_user[owner]; exists {
-				per_user[owner] = n + 1
-			} else {
-				per_user[strings.clone(owner)] = 1
-			}
+		if u, exists := per_user[owner]; exists {
+			per_user[owner] = {u.entries + 1, u.bytes + len(entry.content)}
+		} else {
+			per_user[strings.clone(owner)] = {1, len(entry.content)}
 		}
 	}
 
@@ -456,6 +454,10 @@ install_signal_handlers :: proc() {
 @(private = "file")
 SHUTDOWN_POLL :: 250 * time.Millisecond
 
+// How often /tmp is checked for expired entries.
+@(private = "file")
+TMP_SWEEP_INTERVAL :: 10 * time.Minute
+
 @(private = "file")
 shutdown_now :: proc() {
 	// Tell anyone still connected why their session is about to end, rather
@@ -480,6 +482,7 @@ persist_worker :: proc() {
 	defer runtime.default_temp_allocator_destroy(&runtime.global_default_temp_allocator_data)
 
 	since_snapshot := time.Duration(0)
+	since_sweep := time.Duration(0)
 
 	for {
 		time.sleep(SHUTDOWN_POLL)
@@ -488,6 +491,14 @@ persist_worker :: proc() {
 		if intrinsics.atomic_load(&g_shutdown) {
 			shutdown_now()
 			return
+		}
+
+		since_sweep += SHUTDOWN_POLL
+		if since_sweep >= TMP_SWEEP_INTERVAL {
+			since_sweep = 0
+			if n := vfs_sweep_tmp(&g_vfs, unix_now()); n > 0 {
+				log_info("tmp_sweep", fmt.tprintf("removed=%d", n))
+			}
 		}
 
 		since_snapshot += SHUTDOWN_POLL

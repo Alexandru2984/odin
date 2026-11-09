@@ -134,6 +134,18 @@ VFS_MAX_PATH_LEN    :: 512
 VFS_MAX_DEPTH       :: 32
 VFS_MAX_NAME_LEN    :: 255
 VFS_MAX_PER_USER_ENTRIES :: 2_000
+VFS_MAX_PER_USER_BYTES   :: 4 * 1024 * 1024
+
+// Every guest writes as the same empty owner, so this is one shared pool for
+// all anonymous sessions together. Kept well inside the global ceilings so
+// that guests filling it can never leave registered users without room.
+VFS_GUEST_MAX_ENTRIES :: 4_000
+VFS_GUEST_MAX_BYTES   :: 8 * 1024 * 1024
+
+// Files and directories in /tmp that nobody has modified for this long are
+// removed, like tmpfiles.d on a real system. /tmp is where anonymous sessions
+// write, so without this the guest pool only ever fills.
+TMP_MAX_AGE_SECONDS :: 24 * 60 * 60
 
 // ---------------------------------------------------------------------------
 // Persistence

@@ -192,6 +192,18 @@ gather_input :: proc(
 	return strings.to_string(b), any_read
 }
 
+// Spends one of the session's write tokens, reporting when there are none
+// left. Every command that creates or changes VFS entries goes through the
+// same budget, so the fastest way to write is not simply whichever command
+// forgot to check.
+write_allowed :: proc(ctx: ^Cmd_Ctx, name: string) -> bool {
+	if rate_allow(&ctx.client.rl_write) {
+		return true
+	}
+	errf(ctx, "%s: slow down (try again in %.1fs)\n", name, rate_retry_after(&ctx.client.rl_write))
+	return false
+}
+
 // Splits text into lines, dropping the trailing empty element that a final
 // newline produces. Every line-oriented command wants this shape.
 input_lines :: proc(content: string, allocator := context.temp_allocator) -> []string {
@@ -438,11 +450,6 @@ cmd_mkdir :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		errf(ctx, "mkdir: missing operand\n")
 		return
 	}
-	if !rate_allow(&ctx.client.rl_write) {
-		errf(ctx, "mkdir: too many writes, slow down\n")
-		return
-	}
-
 	parents := false
 	targets := make([dynamic]string, context.temp_allocator)
 	for a in args {
@@ -456,6 +463,11 @@ cmd_mkdir :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	user := ctx.user
 
 	for t in targets {
+		// A token per directory rather than per command: 64 names to one
+		// mkdir used to cost the same single token as one.
+		if !write_allowed(ctx, "mkdir") {
+			return
+		}
 		abs := resolve_arg(ctx, t)
 		err := parents ? vfs_mkdir_all(&g_vfs, abs, user) : vfs_mkdir(&g_vfs, abs, user)
 		if err != .None {
@@ -538,6 +550,11 @@ cmd_touch :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		if vfs_exists(&g_vfs, abs, user) {
 			continue
 		}
+		// One write token per file created. With 64 names to a command and
+		// no limit here, touch was the fastest way to fill the filesystem.
+		if !write_allowed(ctx, "touch") {
+			return
+		}
 		if err := vfs_write(&g_vfs, abs, "", user); err != .None {
 			errf(ctx, "touch: %s: %s\n", t, vfs_error_string(err))
 		}
@@ -612,6 +629,9 @@ cmd_cp :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		final = path.join({dst, path.base(src)}, context.temp_allocator)
 	}
 
+	if !write_allowed(ctx, "cp") {
+		return
+	}
 	if err := vfs_write(&g_vfs, final, content, user); err != .None {
 		errf(ctx, "cp: %s: %s\n", args[1], vfs_error_string(err))
 	}
@@ -638,6 +658,9 @@ cmd_mv :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		final = path.join({dst, path.base(src)}, context.temp_allocator)
 	}
 
+	if !write_allowed(ctx, "mv") {
+		return
+	}
 	if err := vfs_write(&g_vfs, final, content, user); err != .None {
 		errf(ctx, "mv: %s: %s\n", args[1], vfs_error_string(err))
 		return
@@ -1012,6 +1035,24 @@ cmd_df :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		human_size(u.max_bytes - u.total_bytes, context.temp_allocator),
 		pad_percent(pct_bytes),
 	)
+
+	// What the caller can still use, which is the number that actually
+	// decides whether their next write succeeds.
+	mine := vfs_owner_usage(&g_vfs, ctx.user)
+	max_entries, max_bytes := owner_limits(ctx.user)
+	who := len(ctx.user) > 0 ? "your quota" : "guest pool (shared by all guests)"
+	outf(
+		ctx,
+		"\n%s: %d of %d entries, %s of %s\n",
+		who,
+		mine.entries,
+		max_entries,
+		human_size(mine.bytes, context.temp_allocator),
+		human_size(max_bytes, context.temp_allocator),
+	)
+	if len(ctx.user) == 0 {
+		out(ctx, "\x1b[90mfiles in /tmp expire after a day untouched; register for space of your own\x1b[0m\n")
+	}
 }
 
 // A percentage right-aligned in five columns.
