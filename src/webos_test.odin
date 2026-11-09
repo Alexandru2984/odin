@@ -712,3 +712,16 @@ test_sanitize_block_keeps_layout :: proc(t: ^testing.T) {
 	got := sanitize_block("line1\n\tindented\x1b[2Jfake\r\nend\x07", context.temp_allocator)
 	testing.expect_value(t, got, "line1\n\tindented[2Jfake\nend")
 }
+
+// ---------------------------------------------------------------------------
+// Authentication lockout
+// ---------------------------------------------------------------------------
+
+@(test)
+test_auth_lock_backoff :: proc(t: ^testing.T) {
+	testing.expect_value(t, auth_lock_seconds(AUTH_LOCK_THRESHOLD - 1), 0)
+	testing.expect_value(t, auth_lock_seconds(AUTH_LOCK_THRESHOLD), AUTH_LOCK_BASE_SECONDS)
+	testing.expect_value(t, auth_lock_seconds(AUTH_LOCK_THRESHOLD + 1), AUTH_LOCK_BASE_SECONDS * 2)
+	// Capped: anyone can type a victim's name, so the lock must stay short.
+	testing.expect_value(t, auth_lock_seconds(1000), AUTH_LOCK_MAX_SECONDS)
+}

@@ -254,6 +254,15 @@ finish_register :: proc(ctx: ^Cmd_Ctx, name: string, password: string) {
 		errf(ctx, "register: %s\n", reason)
 		return
 	}
+	if auth_exists(&g_users, name) {
+		// Answered before any budget is spent: a taken name is not an attempt.
+		errf(ctx, "register: %s\n", auth_error_string(.Exists))
+		return
+	}
+	if !auth_address_allows(ctx, "register", .Credential) ||
+	   !auth_address_allows(ctx, "register", .Register) {
+		return
+	}
 
 	if err := auth_register(&g_users, name, password); err != .None {
 		errf(ctx, "register: %s\n", auth_error_string(err))
@@ -305,7 +314,12 @@ finish_login :: proc(ctx: ^Cmd_Ctx, name: string, password: string) {
 		return
 	}
 
+	if !auth_address_allows(ctx, "login", .Credential) || !auth_account_allows(ctx, "login", name) {
+		return
+	}
+
 	display, err := auth_verify(&g_users, name, password, context.temp_allocator)
+	auth_guard_record(name, err == .None)
 	if err != .None {
 		// Deliberately does not distinguish "no such user" from "wrong
 		// password" — that difference is a username oracle.
@@ -325,6 +339,47 @@ finish_login :: proc(ctx: ^Cmd_Ctx, name: string, password: string) {
 	log_security("login", c, display, true)
 	outf(ctx, "\x1b[32mlogged in as %s\x1b[0m\n", display)
 	announce_login(c, display, "logged in")
+}
+
+// Spends the caller's address-wide budget. See auth_guard.odin.
+@(private = "file")
+auth_address_allows :: proc(ctx: ^Cmd_Ctx, verb: string, kind: Auth_Budget) -> bool {
+	ok, wait := auth_guard_ip_allow(ctx.client.ip, kind)
+	if ok {
+		return true
+	}
+	log_abuse(kind == .Register ? "register_budget" : "auth_budget", ctx.client.ip)
+	if kind == .Register {
+		errf(ctx, "%s: too many new accounts from your address, try again in %s\n", verb, wait_text(wait))
+	} else {
+		errf(ctx, "%s: too many attempts from your address, try again in %s\n", verb, wait_text(wait))
+	}
+	return false
+}
+
+// Refuses a credential check against a name that is locked after repeated
+// failures. Checked before hashing, so a locked flood costs nothing.
+@(private = "file")
+auth_account_allows :: proc(ctx: ^Cmd_Ctx, verb: string, name: string) -> bool {
+	wait := auth_guard_locked_for(name)
+	if wait == 0 {
+		return true
+	}
+	log_abuse("auth_locked", ctx.client.ip)
+	errf(ctx, "%s: too many failed attempts for that name, try again in %s\n", verb, wait_text(f64(wait)))
+	return false
+}
+
+@(private = "file")
+wait_text :: proc(seconds: f64) -> string {
+	s := int(seconds + 0.999)
+	if s < 1 {
+		s = 1
+	}
+	if s < 120 {
+		return fmt.tprintf("%ds", s)
+	}
+	return fmt.tprintf("%dm", (s + 59) / 60)
 }
 
 @(private = "file")
@@ -386,7 +441,17 @@ finish_passwd :: proc(ctx: ^Cmd_Ctx, old_password: string, new_password: string)
 		return
 	}
 
-	if err := auth_change_password(&g_users, user, old_password, new_password); err != .None {
+	if !auth_address_allows(ctx, "passwd", .Credential) || !auth_account_allows(ctx, "passwd", user) {
+		return
+	}
+
+	err := auth_change_password(&g_users, user, old_password, new_password)
+	// A weak new password is a typo, not a guess; only the old password
+	// being wrong counts against the account.
+	if err == .None || err == .Bad_Credentials {
+		auth_guard_record(user, err == .None)
+	}
+	if err != .None {
 		log_security("passwd", c, user, false)
 		errf(ctx, "passwd: %s\n", auth_error_string(err))
 		return

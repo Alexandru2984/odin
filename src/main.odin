@@ -53,6 +53,7 @@ main :: proc() {
 
 	vfs_init(&g_vfs)
 	auth_init(&g_users)
+	auth_guard_init()
 	conn_tracker_init(&g_conns)
 	proc_table_init()
 	abuse_init()
