@@ -34,6 +34,7 @@ make build             # release binary -> bin/webos_server
 make check             # type-check only, no binary
 make test              # unit tests
 make test-integration  # real client against a private server instance
+make test-recovery     # damaged snapshots, archive attacks and offsite failures
 make run               # build and run in the foreground
 make deploy            # tested immutable release, atomic switch + rollback
 ```
@@ -42,10 +43,11 @@ Production is pinned to the root-owned Odin `dev-2026-09` toolchain under
 `/opt/odin/dev-2026-09`; set `ODIN=/path/to/odin` for development. Nothing else
 is needed — no package manager, no node_modules, no frontend build step.
 
-`make deploy` builds and runs both test layers in a detached worktree, verifies
-the binary hardening, creates a root-owned release and hash manifest, then
-atomically switches production. Failed health/security probes restore the
-previous release and production configuration.
+`make deploy` tests an exact commit in a detached worktree, verifies binary
+hardening and a root-owned release manifest, preserves quiesced production state
+and rehearses its restore before switching. Automatic rollback requires a
+compatible state format; an older binary is never started on migrated state.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for recovery procedures.
 
 ### Configuration
 
@@ -56,7 +58,8 @@ instance can run beside the live one.
 | --- | --- | --- |
 | `WEBOS_PORT` | `47271` | Listen port |
 | `WEBOS_BIND` | `127.0.0.1` | Bind address. Loopback by default — nginx is the only ingress |
-| `WEBOS_DATA_DIR` | `data` | Where `vfs.db` and `users.db` live |
+| `WEBOS_DATA_DIR` | `data` | Directory containing the atomic `state.db` checkpoint |
+| `WEBOS_VALIDATE_STATE` | unset | `1`: validate state and exit without listening or writing |
 | `WEBOS_ALLOWED_ORIGINS` | `https://odin.micutu.com` | Comma-separated `Origin` allowlist for the WebSocket upgrade |
 
 ### Metrics
@@ -90,8 +93,8 @@ working, which is why the endpoint is closed in the first place.
 ### Deployment
 
 `deploy/` holds the real production configuration: the systemd unit, the nginx
-vhost, the rate-limit zone and the security-header snippet. `make install-service`
-copies them into place, validates the nginx config and reloads.
+vhost, the rate-limit zone and the security-header snippet. `make deploy`
+installs these through the tested release path.
 
 The unit is sandboxed — `ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`,
 a seccomp filter, and `MemoryMax=512M`. The data directory is the only writable

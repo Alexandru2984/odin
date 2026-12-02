@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted WebOS offsite verification
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=webos-offsite.service
+
+[Install]
+WantedBy=timers.target

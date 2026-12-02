@@ -9,7 +9,7 @@ SRC     := src
 RELEASE_FLAGS := -o:speed -vet -strict-style
 DEBUG_FLAGS   := -o:none -debug -vet -strict-style
 
-.PHONY: all build debug run test test-integration check check-toolchain clean install-service deploy fmt
+.PHONY: all build debug run test test-integration test-recovery check check-toolchain clean install-service deploy fmt
 
 all: build
 
@@ -36,6 +36,11 @@ test: check-toolchain
 # and data directory. Needs a build first; never touches the live service.
 test-integration: build
 	./tests/run.sh
+
+test-recovery: build
+	python3 tests/recovery_tests.py
+	python3 tests/archive_tests.py
+	python3 tests/offsite_tests.py
 
 run: build
 	./$(OUT)
