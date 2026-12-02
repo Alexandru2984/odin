@@ -21,7 +21,7 @@ class ArchiveTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.path = self.root / "backup.tar.gz"
         self.dest = self.root / "destination"
-        self.dest.mkdir()
+        self.dest.mkdir(mode=0o700)
         self.raw = bundle(vfs(entry()), users())
 
     def tearDown(self):
@@ -139,6 +139,17 @@ class ArchiveTests(unittest.TestCase):
             archive.extract(self.path, self.dest)
         self.assertEqual(sentinel.read_bytes(), b"keep")
         self.assertFalse((self.dest / "state.db").exists())
+
+    def test_destination_must_be_private_and_not_a_link(self):
+        self.tar([("state.db", tarfile.REGTYPE, self.raw)])
+        self.dest.chmod(0o755)
+        self.reject()
+        self.dest.chmod(0o700)
+        link = self.root / "linked-destination"
+        link.symlink_to(self.dest)
+        with self.assertRaises(ValueError):
+            archive.extract(self.path, link)
+        self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_create_validates_exact_captured_snapshot_and_never_replaces(self):
         data = self.root / "state"

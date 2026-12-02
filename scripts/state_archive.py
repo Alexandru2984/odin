@@ -194,7 +194,9 @@ def write_exclusive(path, raw):
 def extract(archive, destination):
     files = archive_files(archive)  # Validate the entire input before any write.
     destination = Path(destination)
-    if not destination.is_dir() or any(destination.iterdir()):
+    info = destination.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077
+            or info.st_uid != os.geteuid() or any(destination.iterdir())):
         raise ValueError("destination must be an empty private directory")
     for name, raw in files.items():
         write_exclusive(destination / name, raw)
