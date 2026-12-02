@@ -1,5 +1,6 @@
 package main
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:net"
@@ -60,7 +61,21 @@ main :: proc() {
 	g_clients = make([dynamic]^Client)
 
 	// Restore the previous session's state, if any.
-	persist_load()
+	if !persist_load() {
+		fmt.eprintln("fatal: saved state is missing, damaged or inconsistent; original files retained")
+		os.exit(1)
+	}
+	if os.get_env("WEBOS_VALIDATE_STATE", context.temp_allocator) == "1" {
+		fmt.printfln("state_validation=passed format=%d entries=%d bytes=%d accounts=%d", STATE_FORMAT, len(g_vfs.entries), g_vfs.total_bytes, len(g_users.users))
+		return
+	}
+	if !persist_save_if_dirty(true) {
+		fmt.eprintln("fatal: cannot durably checkpoint state before accepting clients")
+		os.exit(1)
+	}
+	// The restored objects own heap copies; discard parsing/serialization scratch
+	// before admitting sessions and memory-hard password hashes.
+	free_all(context.temp_allocator)
 
 	endpoint, parse_ok := net.parse_endpoint(fmt.tprintf("%s:%d", g_bind, g_port))
 	if !parse_ok {
@@ -222,6 +237,10 @@ handle_connection :: proc(socket: net.TCP_Socket, peer: net.Endpoint) {
 	}
 
 	if route == "/healthz" {
+		if intrinsics.atomic_load(&g_checkpoint_failed) {
+			http_send_status(socket, 503, "Service Unavailable", head_only)
+			return
+		}
 		// Deliberately says nothing about who is connected or how busy the
 		// service is: this endpoint is reachable from the internet, and session
 		// counts are free reconnaissance for anyone deciding whether an attack

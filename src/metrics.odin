@@ -22,6 +22,8 @@ import "core:time"
 // ---------------------------------------------------------------------------
 
 Metrics :: struct {
+	checkpoints: int,
+	checkpoint_failures: int,
 	connections_total:   int, // accepted WebSocket sessions
 	connections_refused: int, // rejected before a session existed
 	commands_total:      int, // command lines run
@@ -85,6 +87,9 @@ metrics_render :: proc(allocator := context.temp_allocator) -> string {
 	uptime := int(time.duration_seconds(time.since(g_started_at)))
 	gauge(&b, "uptime_seconds", "Seconds since the server started.", uptime)
 
+	counter(&b, "checkpoints_total", "Durable combined checkpoints.", metric_get(&g_metrics.checkpoints))
+	counter(&b, "checkpoint_failures_total", "Failed checkpoint attempts awaiting retry.", metric_get(&g_metrics.checkpoint_failures))
+	gauge(&b, "checkpoint_healthy", "Whether the latest checkpoint attempt succeeded.", intrinsics.atomic_load(&g_checkpoint_failed) ? 0 : 1)
 	// --- Sessions ---
 	gauge(&b, "sessions", "Sessions currently connected.", client_count())
 	gauge(&b, "sessions_max", "Hard cap on concurrent sessions.", MAX_CLIENTS)

@@ -209,4 +209,4 @@ DEFAULT_ALLOWED_ORIGINS := [?]string{"https://odin.micutu.com"}
 MATRIX_DURATION_MS :: 6000
 
 SERVER_NAME    :: "webos"
-SERVER_VERSION :: "2.0.0"
+SERVER_VERSION :: "2.1.0"
