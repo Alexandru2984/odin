@@ -272,8 +272,9 @@ the permission model already guaranteed for any other file.
 
 ### The filesystem
 
-In-memory, shared, and persisted to `data/vfs.db` every 60 seconds and on
-shutdown. Three permission levels per node — public, owner-writable, private —
+In-memory and shared. VFS and accounts are persisted together in the atomic
+`data/state.db` checkpoint every 60 seconds and on shutdown. Invalid saved
+state stops startup; failed saves remain pending for retry. Three permission levels per node — public, owner-writable, private —
 plus per-user and global quotas on entry count, file size and total bytes.
 
 ### The desktop
@@ -327,6 +328,9 @@ so control traffic can never be confused with terminal output, in either
 direction.
 
 ## Security
+
+See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the current review and open
+protocol, account-concurrency and operational follow-ups.
 
 The whole tree was rewritten with a network-facing threat model: every byte
 from a client is attacker-controlled, and any user can be hostile to any other
@@ -397,7 +401,8 @@ src/
   auth.odin            Argon2id, sessions, the user database
   auth_prompt.odin     masked credential entry and history redaction
   vfs.odin             the in-memory filesystem, permissions, quotas
-  persist.odin         snapshot format, atomic replace
+  persist.odin         checkpoint coordination, durable replace, shutdown
+  snapshot.odin        combined format, bounded strict validation
   ratelimit.odin       token buckets and per-IP tracking
   control.odin         the binary control channel
   config.odin          every limit, in one place
@@ -425,7 +430,9 @@ a comment explaining what goes wrong without it.
 
 ## Testing
 
-Two layers, both gating `make deploy`.
+Native unit, private-instance integration and recovery checks gate `make deploy`.
+`make test-recovery` covers strict persistence, hostile archives and encrypted
+offsite failure handling; fixtures use disposable data, never production state.
 
 `make test` runs the unit tests in `src/webos_test.odin` — path validation and
 path-escape resistance, control-character sanitisation, username rules, history
@@ -530,6 +537,9 @@ a browser the deployment host is not required to have. Run them by hand when
 the front end changes — they are also how the layout screenshots get taken.
 
 ## Status
+
+The next product stages are in [ROADMAP.md](ROADMAP.md); production verification
+for this recovery release is recorded in [RELEASE_2_1.md](RELEASE_2_1.md).
 
 - [x] HTTP/1.1 and WebSocket server, written from scratch
 - [x] In-memory VFS with permissions, quotas and disk snapshots
