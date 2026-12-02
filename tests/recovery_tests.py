@@ -123,6 +123,27 @@ class StateTests(unittest.TestCase):
         (self.data / "users.db").write_bytes(users())
         self.validate(False)
 
+    def test_missing_migrated_checkpoint_cannot_reimport_legacy(self):
+        self.put(vfs(entry()))
+        (self.data / "state-format").write_bytes(b"2\n")
+        self.validate(False)
+
+    def test_missing_migrated_checkpoint_cannot_seed_empty_state(self):
+        (self.data / "state-format").write_bytes(b"2\n")
+        self.validate(False)
+
+    def test_unknown_migration_marker_is_rejected(self):
+        (self.data / "state.db").write_bytes(bundle(vfs(entry()), users()))
+        for marker in (b"", b"3\n", b"2\njunk"):
+            (self.data / "state-format").write_bytes(marker)
+            self.validate(False)
+
+    def test_empty_production_state_is_rejected(self):
+        result = subprocess.run([BIN], env=self.env(WEBOS_REQUIRE_STATE="1", WEBOS_VALIDATE_STATE="1"),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(self.data.iterdir()), [])
+
     def test_strict_vfs(self):
         invalid = [b"", b"WEBOSVFS1\n-1\n", b"WEBOSVFS1\n20001\n", vfs(entry())[:-1],
                    vfs(entry()) + b"junk", vfs(entry(), entry()),
@@ -226,6 +247,7 @@ class StateTests(unittest.TestCase):
         self.start()
         self.stop()
         self.assertEqual((self.data / "state.db.tmp").read_bytes(), b"interrupted write")
+        self.assertEqual((self.data / "state-format").read_bytes(), b"2\n")
         unbundle((self.data / "state.db").read_bytes())
 
     def test_full_content_quota_checkpoint_stays_inside_memory_budget(self):

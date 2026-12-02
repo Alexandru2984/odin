@@ -14,6 +14,7 @@ fi
 
 for directive in \
   'User=webos' \
+  'Environment=WEBOS_REQUIRE_STATE=1' \
   'ProtectHome=tmpfs' \
   'ProtectSystem=strict' \
   'IPAddressDeny=any' \

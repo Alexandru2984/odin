@@ -71,6 +71,12 @@ class ArchiveTests(unittest.TestCase):
         self.tar([("vfs.db", tarfile.REGTYPE, vfs(entry()))])
         self.assertEqual(archive.extract(self.path, self.dest)["accounts"], 0)
 
+    def test_missing_migrated_state_cannot_use_legacy_summary(self):
+        (self.dest / "vfs.db").write_bytes(vfs(entry()))
+        (self.dest / "state-format").write_bytes(b"2\n")
+        with self.assertRaises(ValueError):
+            archive.directory_files(self.dest)
+
     def test_no_checksum_is_rejected(self):
         self.tar([("state.db", tarfile.REGTYPE, self.raw)])
         Path(str(self.path) + ".sha256").unlink()

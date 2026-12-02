@@ -60,6 +60,7 @@ instance can run beside the live one.
 | `WEBOS_BIND` | `127.0.0.1` | Bind address. Loopback by default — nginx is the only ingress |
 | `WEBOS_DATA_DIR` | `data` | Directory containing the atomic `state.db` checkpoint |
 | `WEBOS_VALIDATE_STATE` | unset | `1`: validate state and exit without listening or writing |
+| `WEBOS_REQUIRE_STATE` | unset; `1` in production | Refuse initialization when all saved state is missing |
 | `WEBOS_ALLOWED_ORIGINS` | `https://odin.micutu.com` | Comma-separated `Origin` allowlist for the WebSocket upgrade |
 
 ### Metrics

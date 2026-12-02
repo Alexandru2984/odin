@@ -73,6 +73,10 @@ main :: proc() {
 		fmt.eprintln("fatal: cannot durably checkpoint state before accepting clients")
 		os.exit(1)
 	}
+	if !persist_mark_format() {
+		fmt.eprintln("fatal: cannot durably mark the migrated state format")
+		os.exit(1)
+	}
 	// The restored objects own heap copies; discard parsing/serialization scratch
 	// before admitting sessions and memory-hard password hashes.
 	free_all(context.temp_allocator)

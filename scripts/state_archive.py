@@ -124,8 +124,14 @@ def summary(files):
 
 def directory_files(directory):
     directory = Path(directory)
+    marker = directory / "state-format"
+    migrated = marker.exists() or marker.is_symlink()
+    if migrated and read_regular(marker, 16) != b"2\n":
+        raise ValueError("unknown migration marker")
     if (directory / "state.db").exists() or (directory / "state.db").is_symlink():
         return {"state.db": read_regular(directory / "state.db", STATE_LIMIT)}
+    if migrated:
+        raise ValueError("migrated checkpoint is missing; stale import refused")
     files = {"vfs.db": read_regular(directory / "vfs.db", STATE_LIMIT)}
     if (directory / "users.db").exists() or (directory / "users.db").is_symlink():
         files["users.db"] = read_regular(directory / "users.db", USERS_LIMIT)

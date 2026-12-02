@@ -30,7 +30,9 @@ change; host-wide isolation and shared credentials remain distinct risks.
   partial/nonnumeric records, skipped errors and could seed over invalid data.
   Strict bounded parsing validates counts, lengths, numeric fields, topology,
   canonical names/paths, permissions, credential sizes, quotas and exact tails.
-  Invalid saved state stops startup before any listener or write.
+  Invalid saved state stops startup before any listener or write. A durable
+  migration marker refuses missing-checkpoint fallback to stale legacy files;
+  production also rejects a completely empty state directory.
 - **High — unsafe archive extraction.** The old root verifier extracted before
   checking member types, missed FIFO/devices and accepted absent checksums.
   Fixed-header parsing now validates the complete bounded input before any

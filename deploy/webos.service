@@ -18,6 +18,7 @@ WorkingDirectory=/opt/webos/current
 Environment=WEBOS_PORT=47271
 Environment=WEBOS_BIND=127.0.0.1
 Environment=WEBOS_DATA_DIR=/var/lib/webos
+Environment=WEBOS_REQUIRE_STATE=1
 Environment=WEBOS_ALLOWED_ORIGINS=https://odin.micutu.com
 ExecStartPre=/usr/bin/test -x /opt/webos/current/webos_server
 ExecStartPre=/usr/bin/sha256sum --check --strict --quiet /opt/webos/current/.release-manifest.sha256

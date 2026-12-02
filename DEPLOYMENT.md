@@ -89,7 +89,14 @@ to the snapshot interval. This is snapshot persistence, not a per-command WAL.
 
 On first upgrade, legacy `vfs.db`/`users.db` are strictly imported and retained.
 A missing users file is accepted only when no VFS entry has an account owner.
-Corrupt combined state never falls back to stale legacy data. Invalid lengths,
+Corrupt combined state never falls back to stale legacy data.
+After the first durable checkpoint, a durable `state-format` marker prevents a
+missing checkpoint from reimporting stale legacy files. Production also sets
+`WEBOS_REQUIRE_STATE=1`: an accidentally emptied state directory cannot silently
+initialize an empty application. Restore archives carry the checkpoint itself;
+normal startup recreates its migration marker only after validating that state.
+
+Invalid lengths,
 counts, numeric fields, duplicate names/paths, noncanonical paths, missing
 parents, quotas, orphan owners, invalid credential lengths and unexpected tails
 abort startup without rewriting source data. Validation mode never writes or

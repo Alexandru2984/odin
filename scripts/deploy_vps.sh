@@ -55,6 +55,10 @@ on_exit() {
   rc=$?
   set +e
   rollback_safe=true
+  if [[ ${rc} -ne 0 ]] && sudo -n test -e /var/lib/webos/state-format && ! sudo -n test -f /var/lib/webos/state.db; then
+    rollback_safe=false
+    echo "rollback refused: migrated checkpoint is missing; recovery required" >&2
+  fi
   if [[ ${rc} -ne 0 && "${service_stopped}" == true && "${state_preflight_passed}" == false ]]; then
     rollback_safe=false
     echo "state recovery preflight failed; service remains stopped and source data retained at ${rollback_dir}" >&2
@@ -159,10 +163,10 @@ sudo -n systemctl stop "${service}"
 service_stopped=true
 sudo -n install -d -o root -g root -m 0700 "${rollback_dir}/state-before"
 state_files=()
-for state_file in state.db vfs.db users.db; do
+for state_file in state.db vfs.db users.db state-format; do
   if sudo -n test -e "/var/lib/webos/${state_file}" || sudo -n test -L "/var/lib/webos/${state_file}"; then
     sudo -n cp -a -- "/var/lib/webos/${state_file}" "${rollback_dir}/state-before/"
-    state_files+=("${state_file}")
+    if [[ "${state_file}" != state-format ]]; then state_files+=("${state_file}"); fi
   fi
 done
 expected_state="$(sudo -n python3 "${release}/scripts/state_archive.py" summary "${rollback_dir}/state-before")"

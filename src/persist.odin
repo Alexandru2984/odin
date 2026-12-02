@@ -17,6 +17,20 @@ state_path :: proc(allocator := context.temp_allocator) -> string {
 	return concat_path(g_data_dir, "state.db", allocator)
 }
 
+state_format_path :: proc() -> string {
+	return concat_path(g_data_dir, "state-format", context.temp_allocator)
+}
+
+persist_mark_format :: proc() -> bool {
+	info, err := os.lstat(state_format_path(), context.temp_allocator)
+	if err != .Not_Exist {
+		if err != nil || info.type != .Regular { return false }
+		data, ok := read_snapshot_file(state_format_path(), 16)
+		return ok && string(data) == "2\n"
+	}
+	return write_atomic(state_format_path(), transmute([]byte)string("2\n"), SNAPSHOT_PERM)
+}
+
 // All writes happen to a new inode. Sync file data before rename and the parent
 // directory afterward. Random exclusive temporary names tolerate crash debris
 // without truncating or following any pre-existing file.
@@ -82,6 +96,14 @@ read_snapshot_file :: proc(file_path: string, limit: int) -> (data: []byte, ok: 
 
 persist_load :: proc() -> bool {
 	vfs_data, user_data: []byte
+	migrated := false
+	marker_info, marker_err := os.lstat(state_format_path(), context.temp_allocator)
+	if marker_err != .Not_Exist {
+		if marker_err != nil || marker_info.type != .Regular { return false }
+		marker, ok := read_snapshot_file(state_format_path(), 16)
+		if !ok || string(marker) != "2\n" { return false }
+		migrated = true
+	}
 	state_info, state_err := os.lstat(state_path(), context.temp_allocator)
 	if state_err != .Not_Exist {
 		if state_err != nil || state_info.type != .Regular {
@@ -96,11 +118,14 @@ persist_load :: proc() -> bool {
 			return false
 		}
 	} else {
+		// A deleted checkpoint is data loss, not an instruction to import stale
+		// legacy files or create a fresh installation after migration.
+		if migrated { return false }
 		// lstat distinguishes absence from unreadable files and rejects symlinks.
 		vfs_info, vfs_err := os.lstat(vfs_snapshot_path(), context.temp_allocator)
 		users_info, users_err := os.lstat(user_db_path(), context.temp_allocator)
 		if vfs_err == .Not_Exist && users_err == .Not_Exist {
-			return true
+			return os.get_env("WEBOS_REQUIRE_STATE", context.temp_allocator) != "1"
 		}
 		if vfs_err != nil || vfs_info.type != .Regular {
 			return false
