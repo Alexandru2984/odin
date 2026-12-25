@@ -61,6 +61,9 @@ main :: proc() {
 
 	// Restore the previous session's state, if any.
 	persist_load()
+	// After the load, because an older snapshot replaces the seeded tree and
+	// may not contain the directories newer features write into.
+	ensure_system_dirs()
 
 	endpoint, parse_ok := net.parse_endpoint(fmt.tprintf("%s:%d", g_bind, g_port))
 	if !parse_ok {

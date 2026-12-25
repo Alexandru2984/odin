@@ -87,6 +87,21 @@ Client :: struct {
 	echo_off:     bool,
 	prompt_label: string, // owned; "" means the normal shell prompt
 
+	// Set while the editor or a full-screen app owns the screen. Notices that
+	// arrive meanwhile are held in `missed` (owned strings, bounded by
+	// MAX_MISSED_NOTICES, the overflow only counted) and printed on exit,
+	// rather than drawn across the middle of a game.
+	fullscreen:     bool,
+	missed:         [dynamic]string,
+	missed_dropped: int,
+	// What owns the screen, for `top`: a string literal, never freed.
+	screen_label:   string,
+
+	// Achievements earned (folded in from the account when logged in), and
+	// those not announced yet. See achievements.odin.
+	achieved:    Achievements,
+	achieve_new: Achievements,
+
 	// The client's terminal size, as it last reported it. Read while
 	// formatting output, which can happen on another thread during a
 	// broadcast, so it lives under the same lock.
@@ -122,6 +137,13 @@ Client :: struct {
 	// The full-screen editor, when one is open. Reader-thread private: only
 	// the thread running commands ever touches it.
 	editor: Editor,
+
+	// A full-screen app (a game, `top`), likewise executor-private.
+	app: App,
+
+	// Directories entered this session, hashed, toward Explorer.
+	dirs_seen:   [16]u32,
+	dirs_seen_n: int,
 
 	// Which value an interactive prompt is waiting for, and what it has
 	// collected so far. Wiped by ask_clear rather than simply freed.
@@ -201,6 +223,11 @@ client_unref :: proc(c: ^Client) {
 
 client_destroy :: proc(c: ^Client) {
 	editor_destroy(&c.editor)
+	app_destroy(&c.app)
+	for m in c.missed {
+		delete(m)
+	}
+	delete(c.missed)
 
 	// Credentials in flight are wiped, not just released.
 	secure_delete(c.ask_user)
@@ -379,9 +406,19 @@ client_executor_proc :: proc(t: ^thread.Thread) {
 	for {
 		sync.mutex_lock(&c.in_lock)
 		for len(c.in_buf) == 0 && !c.in_closed {
-			sync.cond_wait(&c.in_cond, &c.in_lock)
+			// A ticking app needs waking at its deadline even when nobody
+			// types; anything else waits for input as long as it takes.
+			wait, ticking := app_wait(c)
+			if !ticking {
+				sync.cond_wait(&c.in_cond, &c.in_lock)
+				continue
+			}
+			if wait <= 0 {
+				break
+			}
+			sync.cond_wait_with_timeout(&c.in_cond, &c.in_lock, wait)
 		}
-		if len(c.in_buf) == 0 {
+		if len(c.in_buf) == 0 && c.in_closed {
 			sync.mutex_unlock(&c.in_lock)
 			return // closed and drained
 		}
@@ -391,7 +428,11 @@ client_executor_proc :: proc(t: ^thread.Thread) {
 		clear(&c.in_buf)
 		sync.mutex_unlock(&c.in_lock)
 
-		handle_input(c, string(scratch[:]))
+		if len(scratch) > 0 {
+			handle_input(c, string(scratch[:]))
+		}
+		app_tick_if_due(c)
+		achievements_flush(c)
 
 		// Reclaim everything the command allocated. This used to live in the
 		// reader loop, which is no longer where commands run.
@@ -498,9 +539,7 @@ client_set_cwd :: proc(c: ^Client, cwd: string) {
 	sync.mutex_unlock(&c.state_lock)
 
 	// Told to the client out of band so a window can title itself with where
-	// its shell is standing. Sent after the lock is released: client_send
-	// takes out_lock, and taking it under state_lock would invert the
-	// ordering every other path uses.
+	// its shell is standing. The state update is complete before sending.
 	client_send_control(c, control_msg_str("cwd", "path", cwd))
 }
 
@@ -530,10 +569,18 @@ client_idle :: proc(c: ^Client) -> time.Duration {
 
 client_set_user :: proc(c: ^Client, user: string) {
 	sync.mutex_lock(&c.state_lock)
-	defer sync.mutex_unlock(&c.state_lock)
 	old := c.user
 	c.user = strings.clone(user)
 	delete(old)
+	if len(user) == 0 {
+		c.achieved = {}
+		c.achieve_new = {}
+		c.dirs_seen_n = 0
+	}
+	sync.mutex_unlock(&c.state_lock)
+
+	// Outside the lock: this reads and writes the filesystem.
+	achievements_identity_changed(c, user)
 }
 
 // ---------------------------------------------------------------------------
@@ -572,9 +619,14 @@ client_prompt :: proc(c: ^Client, allocator := context.temp_allocator) -> string
 // cursor to its logical position.
 client_send_prompt :: proc(c: ^Client) {
 	sync.mutex_lock(&c.state_lock)
+	if c.fullscreen {
+		// The editor or an app owns the screen; it redraws its own.
+		sync.mutex_unlock(&c.state_lock)
+		return
+	}
 	s := client_redraw_string_locked(c, context.temp_allocator)
-	sync.mutex_unlock(&c.state_lock)
 	client_send(c, s)
+	sync.mutex_unlock(&c.state_lock)
 }
 
 // Builds "erase the current line, draw prompt + input, position cursor".
@@ -612,12 +664,41 @@ client_redraw_string_locked :: proc(c: ^Client, allocator := context.temp_alloca
 // still being in the input buffer.
 client_send_notice :: proc(c: ^Client, msg: string) {
 	sync.mutex_lock(&c.state_lock)
+	if c.fullscreen {
+		// Drawn on top of a game or the editor this would corrupt the screen
+		// and redraw a shell prompt in the middle of it. Held until it closes.
+		client_hold_notice_locked(c, msg)
+		sync.mutex_unlock(&c.state_lock)
+		return
+	}
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, "\r\x1b[2K") // wipe the line in place
 	strings.write_string(&b, msg)
 	strings.write_string(&b, client_redraw_string_locked(c, context.temp_allocator))
 	s := strings.to_string(b)
-	sync.mutex_unlock(&c.state_lock)
-
 	client_send(c, s)
+	sync.mutex_unlock(&c.state_lock)
+}
+
+// Detached command output must not be drawn across a full-screen application.
+client_send_background :: proc(c: ^Client, msg: string) {
+	if len(msg) == 0 {
+		return
+	}
+	sync.mutex_lock(&c.state_lock)
+	defer sync.mutex_unlock(&c.state_lock)
+	if c.fullscreen {
+		client_hold_notice_locked(c, msg)
+	} else {
+		client_send(c, msg)
+	}
+}
+
+@(private = "file")
+client_hold_notice_locked :: proc(c: ^Client, msg: string) {
+	if len(c.missed) < MAX_MISSED_NOTICES && len(msg) <= MAX_MISSED_NOTICE_BYTES {
+		append(&c.missed, strings.clone(msg))
+	} else {
+		c.missed_dropped += 1
+	}
 }

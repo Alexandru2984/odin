@@ -803,3 +803,127 @@ test_tmp_sweep_removes_only_stale_entries :: proc(t: ^testing.T) {
 	testing.expect(t, vfs_exists(&vfs, "/tmp", ""), "/tmp itself is never swept")
 	testing.expect(t, vfs_exists(&vfs, "/pub/keep.txt", ""), "only /tmp is swept")
 }
+
+// ---------------------------------------------------------------------------
+// Games: leaderboards, achievements, typing speed
+// ---------------------------------------------------------------------------
+
+@(test)
+test_scores_parse_sorts_and_skips_junk :: proc(t: ^testing.T) {
+	content := "30\tbob\t200\nnot a line\n50\talice\t100\n-4\tneg\t1\n30\tcarol\t150\n\x1b]0;x\x07\t\t\n"
+	table := scores_parse(content, false)
+	testing.expect_value(t, len(table), 3)
+	testing.expect_value(t, table[0].name, "alice")
+	// Equal scores: whoever got there first ranks higher.
+	testing.expect_value(t, table[1].name, "carol")
+	testing.expect_value(t, table[2].name, "bob")
+
+	// Lower is better for a timed game.
+	timed := scores_parse("90\tslow\t1\n12\tfast\t2\n", true)
+	testing.expect_value(t, timed[0].name, "fast")
+}
+
+@(test)
+test_scores_insert_ranks_and_caps :: proc(t: ^testing.T) {
+	table: []Score
+	rank: int
+	for i in 0 ..< SCORES_KEPT {
+		table, rank = scores_insert(table, Score{value = (i + 1) * 10, name = "p", at = i64(i + 1)}, false)
+		testing.expect(t, rank > 0, "an unfilled table takes everything")
+	}
+	testing.expect_value(t, len(table), SCORES_KEPT)
+
+	// Too low to make a full table: rank 0, table unchanged.
+	same, low := scores_insert(table, Score{value = 1, name = "late", at = 999}, false)
+	testing.expect_value(t, low, 0)
+	testing.expect_value(t, len(same), SCORES_KEPT)
+
+	// A new best goes to the top and pushes the lowest out.
+	top, best := scores_insert(table, Score{value = 1000, name = "ace", at = 999}, false)
+	testing.expect_value(t, best, 1)
+	testing.expect_value(t, len(top), SCORES_KEPT)
+	testing.expect_value(t, top[0].name, "ace")
+	testing.expect_value(t, top[SCORES_KEPT - 1].value, 20)
+
+	// A tie ranks behind the older score.
+	_, tie := scores_insert(table, Score{value = 100, name = "tie", at = 999}, false)
+	testing.expect_value(t, tie, 2)
+	// Identical scores submitted in the same second rank after existing copies.
+	same_entry := Score{value = 10, name = "p", at = 1}
+	_, duplicate_rank := scores_insert(table, same_entry, false)
+	testing.expect_value(t, duplicate_rank, 0)
+
+	// And the file round-trips.
+	again := scores_parse(scores_format(top), false)
+	testing.expect_value(t, len(again), SCORES_KEPT)
+	testing.expect_value(t, again[0].name, "ace")
+}
+
+@(test)
+test_achievements_round_trip :: proc(t: ^testing.T) {
+	have, when_ := achievements_parse("piper\t100\nnonsense\t5\nsnake\tbad\n\nregistered\t300\n")
+	testing.expect(t, have == {.Piper, .Snake_Player, .Registered}, "known ids parsed, unknown skipped")
+	testing.expect_value(t, when_[.Piper], 100)
+	testing.expect_value(t, when_[.Snake_Player], 0)
+
+	content := achievements_format(have, when_, {.Editor}, 777)
+	again, again_when := achievements_parse(content)
+	testing.expect(t, again == have + {.Editor}, "merged set written back")
+	testing.expect_value(t, again_when[.Piper], 100) // old dates kept
+	testing.expect_value(t, again_when[.Editor], 777) // new ones stamped
+	testing.expect_value(t, again_when[.Snake_Player], 777) // unknown dates filled
+
+	// Every id is distinct, or the file could not tell two apart.
+	for a in Achievement {
+		for b in Achievement {
+			if a != b {
+				testing.expect(t, ACHIEVEMENT_INFO[a].id != ACHIEVEMENT_INFO[b].id, "unique ids")
+			}
+		}
+		back, ok := achievement_by_id(ACHIEVEMENT_INFO[a].id)
+		testing.expect(t, ok && back == a, "id maps back")
+	}
+}
+
+@(test)
+test_system_files_do_not_use_the_guest_pool :: proc(t: ^testing.T) {
+	vfs: VFS
+	vfs_init(&vfs)
+	defer vfs_destroy(&vfs)
+
+	guest_before := vfs.per_user[""]
+	vfs_mkdir_system(&vfs, "/var")
+	vfs_mkdir_system(&vfs, "/var/games")
+	testing.expect_value(t, vfs_write_system(&vfs, "/var/games/x.scores", "10\ta\t1\n"), VFS_Error.None)
+	testing.expect_value(t, vfs_write_system(&vfs, "/var/games/x.scores", "10\ta\t1\n20\tb\t2\n"), VFS_Error.None)
+
+	guest_after := vfs.per_user[""]
+	testing.expect_value(t, guest_after, guest_before)
+	sys := vfs.per_user[SYSTEM_USAGE_KEY]
+	testing.expect_value(t, sys.entries, 3)
+	testing.expect_value(t, sys.bytes, len("10\ta\t1\n20\tb\t2\n"))
+
+	// Readable by anyone, writable by nobody but the server.
+	_, readable := vfs_read(&vfs, "/var/games/x.scores", "", context.temp_allocator)
+	testing.expect(t, readable, "anyone can read a leaderboard")
+	testing.expect(t, vfs_write(&vfs, "/var/games/x.scores", "forged", "") != .None, "guests cannot edit it")
+	testing.expect(t, vfs_write(&vfs, "/var/games/x.scores", "forged", "alice") != .None, "users cannot edit it")
+	testing.expect(t, vfs_write(&vfs, "/var/games/new.scores", "forged", "alice") != .None, "nor add one")
+}
+
+@(test)
+test_typer_wpm :: proc(t: ^testing.T) {
+	testing.expect_value(t, typer_wpm(300, 60), 60) // 300 chars = 60 words in a minute
+	testing.expect_value(t, typer_wpm(150, 30), 60)
+	testing.expect_value(t, typer_wpm(0, 10), 0)
+	testing.expect_value(t, typer_wpm(100, 0), 0)
+	testing.expect(t, typer_wpm(90, 0.01) > TYPER_MAX_WPM, "a paste reads as impossibly fast")
+}
+
+@(test)
+test_plain_block_drops_whole_sequences :: proc(t: ^testing.T) {
+	testing.expect_value(t, plain_block("\x1b[32m+ok\x1b[0m\n", context.temp_allocator), "+ok\n")
+	testing.expect_value(t, plain_block("a\x1b]52;c;ZXZpbA==\x07b\tc", context.temp_allocator), "ab\tc")
+	testing.expect_value(t, plain_block("x\x1b[2J\x1b[Hy\x1b", context.temp_allocator), "xy")
+	testing.expect_value(t, plain_block("half \x1b[12", context.temp_allocator), "half ")
+}

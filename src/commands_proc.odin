@@ -33,6 +33,10 @@ SESSION_COMMANDS := [?]string {
 	"clear",
 	"history",
 	"su",
+	"snake",
+	"mines",
+	"typer",
+	"top",
 }
 
 is_session_command :: proc(name: string) -> bool {

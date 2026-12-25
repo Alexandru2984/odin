@@ -78,6 +78,30 @@ sanitize_block :: proc(s: string, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
+// Like sanitize_block, but CSI sequences (colours, cursor movement) are
+// removed whole rather than leaving their "[31m" tails behind once the ESC is
+// dropped. For output that was captured with colours and is being shown after
+// all.
+plain_block :: proc(s: string, allocator := context.allocator) -> string {
+	stripped := strip_string_controls(s, context.temp_allocator)
+	b := strings.builder_make(context.temp_allocator)
+	i := 0
+	for i < len(stripped) {
+		if stripped[i] == 0x1b && i + 1 < len(stripped) && stripped[i + 1] == '[' {
+			// Parameters and intermediates, then one final byte in 0x40..0x7e.
+			j := i + 2
+			for j < len(stripped) && !(stripped[j] >= 0x40 && stripped[j] <= 0x7e) {
+				j += 1
+			}
+			i = j + 1
+			continue
+		}
+		strings.write_byte(&b, stripped[i])
+		i += 1
+	}
+	return sanitize_block(strings.to_string(b), allocator)
+}
+
 // Removes OSC, DCS, SOS, PM and APC sequences, and C1 control characters, from
 // terminal-bound output, keeping everything else — including the CSI colour
 // and cursor sequences commands use on purpose.

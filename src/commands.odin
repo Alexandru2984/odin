@@ -47,6 +47,7 @@ Cmd_Ctx :: struct {
 	// rather than the live session. `sh` needs it to decide whether a script's
 	// `cd` should be visible to the lines after it.
 	detached: bool,
+	in_list:  bool, // a command joined to others with ;, && or ||
 
 	// Set while a script is running, so `exit` can unwind it instead of
 	// logging the session out. nil otherwise.
@@ -81,7 +82,11 @@ out :: proc(ctx: ^Cmd_Ctx, s: string) {
 	// clipboard and plant hyperlinks — so whatever slipped through a command's
 	// own sanitising cannot use the most dangerous class of sequence.
 	crlf, _ := strings.replace_all(strip_string_controls(s), "\n", "\r\n", context.temp_allocator)
-	client_send(ctx.client, crlf)
+	if ctx.detached {
+		client_send_background(ctx.client, crlf)
+	} else {
+		client_send(ctx.client, crlf)
+	}
 }
 
 outf :: proc(ctx: ^Cmd_Ctx, format: string, args: ..any) {
@@ -264,6 +269,7 @@ cmd_cd :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	}
 
 	client_set_cwd(ctx.client, target)
+	achievements_note_dir(ctx.client, target)
 }
 
 cmd_ls :: proc(ctx: ^Cmd_Ctx, args: []string) {

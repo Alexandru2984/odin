@@ -221,7 +221,7 @@ anything else.
 Blocks that do not balance are refused before anything runs. Executing half a
 script whose author forgot a `fi` is worse than executing none of it.
 
-### 86 commands
+### 92 commands
 
 Filesystem
 : `ls` `cd` `pwd` `mkdir` `rmdir` `rm` `touch` `cp` `mv` `stat` `chmod` `tree` `find` `du` `df`
@@ -236,10 +236,13 @@ Social
 : `who` `wall` `msg` `mail` `me` `bell`
 
 System
-: `help` `man` `uname` `uptime` `date` `cal` `free` `dmesg` `version` `motd` `neofetch` `clear` `theme` `history` `alias` `unalias` `export` `unset` `env` `ps` `jobs` `kill` `wait` `sleep` `sh` `test` `[` `true` `false` `exit`
+: `help` `man` `uname` `uptime` `date` `cal` `free` `dmesg` `version` `motd` `neofetch` `clear` `theme` `history` `alias` `unalias` `export` `unset` `env` `ps` `jobs` `kill` `wait` `sleep` `sh` `test` `[` `true` `false` `exit` `top`
 
 Fun
 : `fortune` `cowsay` `matrix` `banner` `roll` `8ball` `calc` `clearall`
+
+Games
+: `snake` `mines` `typer` `scores` `achievements`
 
 `help` and `man` are generated from the command table itself, so a command
 cannot be added without also being documented. Unknown commands get a
@@ -266,6 +269,17 @@ it replaces, and it cannot drift out of sync with what the user is looking at.
 delivered into the recipient's `~/mail` as private files: the sender can see
 that a mailbox exists but cannot read anything inside it, which is exactly what
 the permission model already guaranteed for any other file.
+
+### Games and live status
+
+- `snake`: steer with arrows, WASD or hjkl. Press `p` to pause, `r` to restart after a run and `q` to quit.
+- `mines`: move with arrows, open cells with Space or Enter, flag with `f`. The first open is safe. Use `mines -s` for the 9×9 field.
+- `typer`: type the displayed passage, correct mistakes with Backspace, and press Esc to quit. Results with at least 90% accuracy and a plausible typing speed qualify for the leaderboard.
+- `scores [game]`: view the ten highest snake and typing scores or the ten fastest clears for each minefield size. Scores are shared and persisted under `/var/games`.
+- `achievements [user]`: show earned achievements and how to unlock the rest. Guest progress lasts for the session and transfers to an account at login or registration. Account achievements are stored under `/var/achievements`.
+- `top`: see live WebOS sessions, process activity and virtual filesystem usage, refreshed every second. Press `q` to exit.
+
+Full-screen apps run directly from the shell prompt. Touch devices display controls for the active game's window. Incoming messages are held while either a game or the editor owns the screen and shown when it closes.
 
 ### The filesystem
 
@@ -533,8 +547,9 @@ the front end changes — they are also how the layout screenshots get taken.
 - [x] Accounts: Argon2id, sessions, masked credential entry
 - [x] A real shell: pipes, `&&`/`||`/`;`, redirection both ways, quoting,
       variables, aliases, globbing, command substitution
-- [x] 86 commands with generated help and man pages
+- [x] 92 commands with generated help and man pages
 - [x] Full-screen editor
+- [x] Three terminal games, persistent leaderboards, achievements and live `top`
 - [x] Mail between accounts
 - [x] Responsive frontend, PWA, mobile layout, server-side narrow-terminal support
 - [x] Binary control channel

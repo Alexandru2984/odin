@@ -21,6 +21,7 @@ CAT_USER   :: "identity"
 CAT_SOCIAL :: "social"
 CAT_SYS    :: "system"
 CAT_FUN    :: "fun"
+CAT_GAMES  :: "games"
 
 @(rodata)
 COMMANDS := [?]Command {
@@ -163,10 +164,30 @@ COMMANDS := [?]Command {
 	{"8ball", CAT_FUN, "8ball <question>", "Ask the magic 8-ball.", cmd_8ball},
 	{"matrix", CAT_FUN, "matrix", "Digital rain, on everyone's screen.", cmd_matrix},
 	{"clearall", CAT_FUN, "clearall", "Clear everyone's screen.", cmd_clearall},
+
+	// --- Games --------------------------------------------------------------
+	{"snake", CAT_GAMES, "snake", "Play snake. Arrows, WASD or hjkl steer; p pauses; q quits.", cmd_snake},
+	{
+		"mines",
+		CAT_GAMES,
+		"mines [-s]",
+		"Play minesweeper. Arrows move, space opens, f flags. -s plays the small 9x9 board.",
+		cmd_mines,
+	},
+	{"typer", CAT_GAMES, "typer", "A typing speed test. Your wpm goes on the leaderboard.", cmd_typer},
+	{"scores", CAT_GAMES, "scores [game]", "Show the leaderboards: snake, typer, mines, mines9.", cmd_scores},
+	{
+		"achievements",
+		CAT_GAMES,
+		"achievements [user]",
+		"List the achievements you have earned, or someone else's.",
+		cmd_achievements,
+	},
+	{"top", CAT_SYS, "top", "A live view of sessions, storage and processes. q quits.", cmd_top},
 }
 
 @(rodata)
-CATEGORY_ORDER := [?]string{CAT_FS, CAT_TEXT, CAT_USER, CAT_SOCIAL, CAT_SYS, CAT_FUN}
+CATEGORY_ORDER := [?]string{CAT_FS, CAT_TEXT, CAT_USER, CAT_SOCIAL, CAT_SYS, CAT_FUN, CAT_GAMES}
 
 // ---------------------------------------------------------------------------
 // help

@@ -2,7 +2,7 @@
 import os
 import sys
 
-from wsclient import WS, strip_ansi
+from wsclient import WS, strip_ansi, without_achievement_notices
 
 PORT = int(os.environ.get("PORT", "47999"))
 fails = []
@@ -26,7 +26,7 @@ def run(cmd, wait=0.7):
 def body(cmd, wait=0.7):
     """Output with the echoed command and the trailing prompt removed."""
     out = run(cmd, wait).splitlines()
-    lines = [l for l in out[1:] if "webos:" not in l]
+    lines = without_achievement_notices(l for l in out[1:] if "webos:" not in l)
     while lines and lines[-1] == "":
         lines.pop()
     return lines

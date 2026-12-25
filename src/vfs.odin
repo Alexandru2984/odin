@@ -168,7 +168,7 @@ vfs_seed_file :: proc(vfs: ^VFS, p: string, content: string, perm: VFS_Perm, now
 		modified = now,
 	}
 	vfs.total_bytes += len(content)
-	usage_add(vfs, "", 1, len(content))
+	usage_add(vfs, usage_key("", p), 1, len(content))
 }
 
 vfs_destroy :: proc(vfs: ^VFS) {
@@ -324,6 +324,20 @@ can_write_dir_locked :: proc(vfs: ^VFS, dir_path: string, user: string) -> bool 
 // Quota accounting
 // ---------------------------------------------------------------------------
 
+// Files the server writes for itself under /var (leaderboards, achievements)
+// are owned by nobody, exactly like a guest's files, but they must not be
+// charged to the guest pool: one achievement file per account would otherwise
+// slowly squeeze out every anonymous visitor. They are tallied under a key no
+// account name can collide with.
+SYSTEM_USAGE_KEY :: "\x00system"
+
+usage_key :: proc(owner: string, p: string) -> string {
+	if len(owner) == 0 && (p == "/var" || strings.has_prefix(p, "/var/")) {
+		return SYSTEM_USAGE_KEY
+	}
+	return owner
+}
+
 // Adjusts what `owner` is charged for. Package-visible so a snapshot load can
 // rebuild the table with exactly the rule the live operations use.
 usage_add :: proc(vfs: ^VFS, owner: string, entries: int, bytes: int) {
@@ -389,7 +403,7 @@ remove_entry_locked :: proc(vfs: ^VFS, p: string) {
 	}
 
 	vfs.total_bytes -= len(entry.content)
-	usage_add(vfs, entry.owner, -1, -len(entry.content))
+	usage_add(vfs, usage_key(entry.owner, p), -1, -len(entry.content))
 
 	key, val := delete_key(&vfs.entries, p)
 	delete(key)
@@ -553,6 +567,69 @@ vfs_write_as_owner :: proc(p: string, content: string, owner: string) -> VFS_Err
 	usage_add(vfs, owner, 1, len(content))
 	vfs.dirty = true
 
+	return .None
+}
+
+// Creates or replaces a system-owned file, for state the server keeps in the
+// tree itself (high scores and achievements). Like the other privileged writers
+// it is reachable only from code that builds the path itself.
+//
+// Only the global limits apply. The empty owner is also the guests' shared
+// pool, and a guest filling it must not stop the server writing its own files.
+vfs_write_system :: proc(vfs: ^VFS, p: string, content: string) -> VFS_Error {
+
+	if err := vfs_validate_path(p); err != .None {
+		return err
+	}
+	if len(content) > VFS_MAX_FILE_SIZE {
+		return .File_Too_Large
+	}
+
+	sync.mutex_lock(&vfs.lock)
+	defer sync.mutex_unlock(&vfs.lock)
+
+	now := unix_now()
+	if existing, ok := vfs.entries[p]; ok {
+		if existing.type != .File || len(existing.owner) != 0 {
+			return .Permission_Denied
+		}
+		delta := len(content) - len(existing.content)
+		if delta > 0 && vfs.total_bytes + delta > VFS_MAX_TOTAL_BYTES {
+			return .Quota_Bytes
+		}
+		updated := existing
+		delete(updated.content)
+		updated.content = strings.clone(content)
+		updated.modified = now
+		vfs.entries[p] = updated
+		vfs.total_bytes += delta
+		usage_add(vfs, usage_key("", p), 0, delta)
+		vfs.dirty = true
+		return .None
+	}
+
+	parent := path.dir(p, context.temp_allocator)
+	parent_entry, parent_ok := vfs.entries[parent]
+	if !parent_ok || parent_entry.type != .Directory {
+		return .Not_Found
+	}
+	if len(vfs.entries) >= VFS_MAX_ENTRIES {
+		return .Quota_Entries
+	}
+	if vfs.total_bytes + len(content) > VFS_MAX_TOTAL_BYTES {
+		return .Quota_Bytes
+	}
+	vfs.entries[strings.clone(p)] = VFS_Entry {
+		type     = .File,
+		content  = strings.clone(content),
+		owner    = strings.clone(""),
+		perm     = .Owner_Only,
+		created  = now,
+		modified = now,
+	}
+	vfs.total_bytes += len(content)
+	usage_add(vfs, usage_key("", p), 1, len(content))
+	vfs.dirty = true
 	return .None
 }
 

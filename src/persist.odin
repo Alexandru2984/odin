@@ -234,10 +234,11 @@ persist_load_vfs :: proc() -> bool {
 		loaded[strings.clone(key)] = entry
 		total += len(entry.content)
 
-		if u, exists := per_user[owner]; exists {
-			per_user[owner] = {u.entries + 1, u.bytes + len(entry.content)}
+		charged := usage_key(owner, key)
+		if u, exists := per_user[charged]; exists {
+			per_user[charged] = {u.entries + 1, u.bytes + len(entry.content)}
 		} else {
-			per_user[strings.clone(owner)] = {1, len(entry.content)}
+			per_user[strings.clone(charged)] = {1, len(entry.content)}
 		}
 	}
 

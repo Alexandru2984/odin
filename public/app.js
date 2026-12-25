@@ -80,6 +80,7 @@
   // The sessions currently alive, and which one the keyboard belongs to.
   const sessions = new Set();
   let active = null;
+  const touchInput = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 
   // --- theme ---------------------------------------------------------------
 
@@ -217,6 +218,7 @@
       manuallyClosed: false,
       everConnected: false,
       destroyed: false,
+      appName: '',
     };
 
     session.fit = function () {
@@ -258,7 +260,8 @@
 
     session.focus = function () {
       active = session;
-      term.focus();
+      updateKeybar();
+      focusTerminal(session);
       if (session.ws && session.ws.readyState === WebSocket.OPEN) {
         statusFrom(session, 'online', session.statusLabel || 'connected');
       } else {
@@ -302,6 +305,14 @@
           if (typeof msg.path === 'string') {
             session.cwd = msg.path;
             if (hooks.onCwd) hooks.onCwd(msg.path);
+          }
+          break;
+
+        case 'app':
+          session.appName = ['snake', 'mines', 'typer', 'top'].includes(msg.name) ? msg.name : '';
+          if (session === active) {
+            updateKeybar();
+            focusTerminal(session);
           }
           break;
 
@@ -352,6 +363,9 @@
 
       session.ws.onclose = () => {
         if (session.manuallyClosed || session.destroyed) return;
+        if (session.appName) term.write('\x1b[?25h\x1b[?1049l');
+        session.appName = '';
+        if (session === active) updateKeybar();
         statusFrom(session, 'offline', 'disconnected');
         scheduleReconnect();
       };
@@ -415,6 +429,7 @@
       }
       sessions.delete(session);
       if (active === session) active = sessions.values().next().value || null;
+      updateKeybar();
     };
 
     term.onData((data) => {
@@ -543,10 +558,32 @@
   }
 
   let ctrlArmed = false;
+  let keybarSession = null;
+  let keybarApp = null;
 
   function setCtrlArmed(on) {
     ctrlArmed = on;
     els.ctrlKey.classList.toggle('armed', on);
+  }
+
+  function updateKeybar() {
+    const app = active?.appName || 'shell';
+    if (keybarSession === active && keybarApp === app) return;
+    keybarSession = active;
+    keybarApp = app;
+    setCtrlArmed(false);
+    for (const button of els.keybar.querySelectorAll('button[data-apps]')) {
+      button.hidden = !button.dataset.apps.split(' ').includes(app);
+    }
+    els.keybar.scrollLeft = 0;
+  }
+
+  function focusTerminal(session) {
+    if (touchInput && ['snake', 'mines', 'top'].includes(session.appName)) {
+      session.term.blur();
+    } else {
+      session.term.focus();
+    }
   }
 
   // A touch keyboard has no Ctrl, Esc, Tab or arrows. Rather than a modifier
@@ -575,7 +612,7 @@
     }
 
     active.send(out);
-    active.term.focus();
+    focusTerminal(active);
   });
 
   // --- chrome --------------------------------------------------------------
@@ -591,7 +628,7 @@
     el.addEventListener('click', () => {
       action();
       el.blur();
-      if (active) active.term.focus();
+      if (active) focusTerminal(active);
     });
   }
 
@@ -650,7 +687,7 @@
   });
 
   // The key bar is for devices whose keyboard cannot send these keys at all.
-  if (window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
+  if (touchInput) {
     els.keybar.classList.remove('hidden');
     els.keybar.classList.add('available');
   }

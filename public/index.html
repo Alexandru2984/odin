@@ -67,18 +67,24 @@
   <!-- Keys a touch keyboard has no way to send. Hidden unless the device is
        actually touch-driven; a desktop has these keys already. -->
   <nav id="keybar" class="hidden" aria-label="Terminal keys">
-    <button class="key" data-send="\x1b" type="button">esc</button>
-    <button class="key" data-send="\t" type="button">tab</button>
-    <button class="key" id="key-ctrl" data-modifier="ctrl" type="button">ctrl</button>
-    <button class="key" data-send="\x1b[A" type="button">↑</button>
-    <button class="key" data-send="\x1b[B" type="button">↓</button>
-    <button class="key" data-send="\x1b[D" type="button">←</button>
-    <button class="key" data-send="\x1b[C" type="button">→</button>
-    <button class="key" data-send="|" type="button">|</button>
-    <button class="key" data-send="/" type="button">/</button>
-    <button class="key" data-send="-" type="button">-</button>
-    <button class="key" data-send="$" type="button">$</button>
-    <button class="key wide" data-send="\r" type="button">enter</button>
+    <button class="key" data-apps="shell typer" data-send="\x1b" type="button">esc</button>
+    <button class="key" data-apps="shell" data-send="\t" type="button">tab</button>
+    <button class="key" data-apps="shell" id="key-ctrl" data-modifier="ctrl" type="button">ctrl</button>
+    <button class="key" data-apps="shell snake mines" data-send="\x1b[A" aria-label="Up" type="button">↑</button>
+    <button class="key" data-apps="shell snake mines" data-send="\x1b[B" aria-label="Down" type="button">↓</button>
+    <button class="key" data-apps="shell snake mines" data-send="\x1b[D" aria-label="Left" type="button">←</button>
+    <button class="key" data-apps="shell snake mines" data-send="\x1b[C" aria-label="Right" type="button">→</button>
+    <button class="key" data-apps="shell" data-send="|" type="button">|</button>
+    <button class="key" data-apps="shell" data-send="/" type="button">/</button>
+    <button class="key" data-apps="shell" data-send="-" type="button">-</button>
+    <button class="key" data-apps="shell" data-send="$" type="button">$</button>
+    <button class="key wide" data-apps="shell typer" data-send="\r" type="button">enter</button>
+    <button class="key" data-apps="snake" data-send="p" type="button" hidden>pause</button>
+    <button class="key" data-apps="snake mines" data-send="r" type="button" hidden>again</button>
+    <button class="key" data-apps="mines" data-send=" " type="button" hidden>open</button>
+    <button class="key" data-apps="mines" data-send="f" type="button" hidden>flag</button>
+    <button class="key" data-apps="top" data-send=" " type="button" hidden>refresh</button>
+    <button class="key" data-apps="snake mines top" data-send="q" type="button" hidden>quit</button>
   </nav>
 </div>
 

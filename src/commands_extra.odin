@@ -364,6 +364,7 @@ mail_send :: proc(ctx: ^Cmd_Ctx, from: string, to_raw: string, body: string) {
 	}
 
 	outf(ctx, "\x1b[90msent to %s\x1b[0m\n", to)
+	achieve(c, .Mailman, ctx.user, ctx.detached)
 
 	// If they are online, let them know without interrupting what they type.
 	notify_mail(to, from)

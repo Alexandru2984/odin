@@ -152,3 +152,10 @@ class WS:
 def strip_ansi(s):
     import re
     return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07", "", s)
+
+
+def without_achievement_notices(lines):
+    """Keep command output separate from asynchronous achievement notices."""
+    return [line for line in lines if not line.startswith((
+        "★ achievement unlocked:", "  guests keep these until they disconnect —"
+    ))]

@@ -74,6 +74,7 @@ cmd_edit :: proc(ctx: ^Cmd_Ctx, args: []string) {
 
 	ed := &c.editor
 	ed.active = true
+	client_set_fullscreen(c, true, "edit")
 	ed.path = strings.clone(abs)
 	ed.lines = make([dynamic]string)
 	ed.cursor_x = 0
@@ -121,9 +122,9 @@ editor_close :: proc(c: ^Client) {
 
 	ed^ = Editor{}
 
-	// Hand the screen back to the shell.
+	// Hand the screen back to the shell, with anything said meanwhile.
 	client_send(c, "\x1b[2J\x1b[3J\x1b[H")
-	client_send_prompt(c)
+	client_end_fullscreen(c)
 }
 
 // Releases the editor's memory without touching the socket, for teardown.
@@ -183,6 +184,7 @@ editor_save :: proc(c: ^Client) {
 	ed.modified = false
 	ed.confirm = false
 	editor_set_message(c, fmt.tprintf("saved %d lines, %d bytes", len(ed.lines), len(content)))
+	achieve(c, .Editor)
 }
 
 // ---------------------------------------------------------------------------

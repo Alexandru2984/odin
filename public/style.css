@@ -438,6 +438,7 @@ html, body {
   touch-action: manipulation;
 }
 .key:active { background: var(--border); }
+.key[hidden] { display: none; }
 .key.wide { margin-left: auto; min-width: 4.5rem; color: var(--accent); }
 .key.armed {
   color: var(--bg);

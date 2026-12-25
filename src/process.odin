@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -354,6 +355,7 @@ proc_spawn :: proc(c: ^Client, line: string) -> (pid: int, err: string) {
 		job_destroy(job)
 		return 0, "could not start a thread for the job"
 	}
+	achieve(c, .Multitasker)
 
 	return new_pid, ""
 }
@@ -386,19 +388,17 @@ job_thread :: proc(raw: rawptr) {
 	// the user is doing something else does not just silently stop. A killed
 	// job says nothing — `kill` already reported it.
 	if !proc_cancelled(job.pid) {
-		client_sendf(
+		client_send_notice(
 			job.client,
-			"\r\n\x1b[90m[%d] done: %s\x1b[0m\r\n",
-			job.pid,
-			sanitize_text(redact_for_history(job.line, context.temp_allocator), 60, context.temp_allocator),
+			fmt.tprintf(
+				"\r\n\x1b[90m[%d] done: %s\x1b[0m\r\n",
+				job.pid,
+				sanitize_text(redact_for_history(job.line, context.temp_allocator), 60, context.temp_allocator),
+			),
 		)
+	} else {
+		client_send_prompt(job.client)
 	}
-
-	// The prompt is redrawn either way. Whatever the job printed landed on top
-	// of whatever the user was looking at, and without this its last line and
-	// the prompt share a row — which is exactly what a killed job looked like,
-	// since it took the early return and never redrew.
-	client_send_prompt(job.client)
 
 	free_all(context.temp_allocator)
 }

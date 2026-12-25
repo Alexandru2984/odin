@@ -437,6 +437,7 @@ cmd_sh :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	}
 
 	metric_inc(&g_metrics.scripts_run)
+	achieve(c, .Scripter, ctx.user, ctx.detached)
 
 	c.script_depth += 1
 	run_err := script_execute(c, ctx, lines, ex)

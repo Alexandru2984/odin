@@ -141,6 +141,7 @@ cmd_theme :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		}
 		client_send_control(ctx.client, control_msg_str("theme", "name", name))
 		outf(ctx, "theme set to \x1b[1m%s\x1b[0m\n", name)
+		achieve(ctx.client, .Stylist)
 		return
 	}
 
@@ -280,6 +281,7 @@ finish_register :: proc(ctx: ^Cmd_Ctx, name: string, password: string) {
 	client_set_cwd(c, home)
 	reclaim_nickname(name, c.id)
 
+	achieve(c, .Registered)
 	log_security("register", c, name, true)
 	outf(ctx, "\x1b[32mwelcome, %s\x1b[0m — your home is %s\n", name, home)
 	announce_login(c, name, "registered")
@@ -722,6 +724,7 @@ cmd_wall :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		c.id,
 	)
 	outf(ctx, "\x1b[90msent to everyone\x1b[0m\n")
+	achieve(c, .Social, ctx.user, ctx.detached)
 }
 
 cmd_msg :: proc(ctx: ^Cmd_Ctx, args: []string) {
@@ -768,6 +771,7 @@ cmd_msg :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		return
 	}
 	outf(ctx, "\x1b[90mdelivered to %d session(s)\x1b[0m\n", delivered)
+	achieve(c, .Social, ctx.user, ctx.detached)
 }
 
 cmd_me :: proc(ctx: ^Cmd_Ctx, args: []string) {
@@ -786,6 +790,7 @@ cmd_me :: proc(ctx: ^Cmd_Ctx, args: []string) {
 	action := sanitize_text(join_args(args), 300, context.temp_allocator)
 
 	broadcast_notice(fmt.tprintf("\x1b[35m* %s %s\x1b[0m\r\n", name, action), -1)
+	achieve(c, .Social, ctx.user, ctx.detached)
 }
 
 // ---------------------------------------------------------------------------
@@ -915,6 +920,7 @@ cmd_matrix :: proc(ctx: ^Cmd_Ctx, args: []string) {
 		-1,
 	)
 	broadcast_control(control_msg_int("matrix", "ms", MATRIX_DURATION_MS))
+	achieve(c, .Red_Pill, ctx.user, ctx.detached)
 }
 
 cmd_clearall :: proc(ctx: ^Cmd_Ctx, args: []string) {

@@ -824,7 +824,7 @@ run_token_list :: proc(c: ^Client, tokens: []Token, ex: Exec) {
 				(join == .On_Failure && ex.status^ != 0)
 
 			if should_run {
-				run_pipeline(c, segment, ex)
+				run_pipeline(c, segment, ex, start > 0 || !is_end)
 			}
 
 			executed += 1
@@ -855,7 +855,7 @@ run_token_list :: proc(c: ^Client, tokens: []Token, ex: Exec) {
 // Executes one pipeline: a series of stages separated by '|', with an optional
 // redirection on the end.
 @(private = "file")
-run_pipeline :: proc(c: ^Client, tokens: []Token, ex: Exec) {
+run_pipeline :: proc(c: ^Client, tokens: []Token, ex: Exec, in_list: bool) {
 	stages := make([dynamic]Stage, context.temp_allocator)
 	current := make([dynamic]string, context.temp_allocator)
 
@@ -989,6 +989,7 @@ run_pipeline :: proc(c: ^Client, tokens: []Token, ex: Exec) {
 			: client_get_user(c, context.temp_allocator),
 			proc_id = ex.pid,
 			detached = ex.detached != nil,
+			in_list = in_list,
 			script_stop = ex.stop,
 		}
 
@@ -1009,13 +1010,20 @@ run_pipeline :: proc(c: ^Client, tokens: []Token, ex: Exec) {
 		}
 
 		// A failing stage stops the pipeline rather than feeding an error
-		// message into the next command as if it were data.
+		// message into the next command as if it were data. What it printed
+		// is shown instead: it used to vanish, so `cat missing | sort`
+		// failed in total silence.
 		if status != 0 && !is_last {
+			show_captured(c, piped_input)
+			piped_input = ""
 			break
 		}
 	}
 
 	ex.status^ = status
+	if status == 0 && len(stages) >= 3 {
+		achieve(c, .Piper, exec_user(c, ex), ex.detached != nil)
+	}
 
 	// Inside a substitution the output is the value, not something to print.
 	// A redirection still wins over it: `$(echo hi > f)` writes the file and
@@ -1028,11 +1036,25 @@ run_pipeline :: proc(c: ^Client, tokens: []Token, ex: Exec) {
 	if len(redirect) > 0 && status == 0 {
 		write_redirect(c, redirect, piped_input, redirect_append)
 	} else if len(redirect) > 0 {
-		// The command failed; its message already went to the terminal via the
-		// capture, so surface it rather than silently writing it to a file.
-		crlf, _ := strings.replace_all(piped_input, "\n", "\r\n", context.temp_allocator)
-		client_send(c, crlf)
+		// The command failed; surface its message rather than silently
+		// writing it to a file.
+		show_captured(c, piped_input)
 	}
+}
+
+// Prints output that was captured for a pipe or a file but is going to the
+// terminal after all. It never passed through out()'s filtering on the way in
+// — a captured `cat` is raw file content — so it is cleaned here: a file
+// someone planted in /pub must not reach a terminal unfiltered just because
+// the command that read it failed.
+@(private = "file")
+show_captured :: proc(c: ^Client, s: string) {
+	if len(s) == 0 {
+		return
+	}
+	clean := plain_block(s, context.temp_allocator)
+	crlf, _ := strings.replace_all(clean, "\n", "\r\n", context.temp_allocator)
+	client_send(c, crlf)
 }
 
 // Looks up and invokes one command. Returns false if there is no such command.

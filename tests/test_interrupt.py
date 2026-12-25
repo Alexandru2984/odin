@@ -9,7 +9,7 @@ import re
 import sys
 import time
 
-from wsclient import WS, strip_ansi
+from wsclient import WS, strip_ansi, without_achievement_notices
 
 PORT = int(os.environ.get("PORT", "47999"))
 CTRL_C = "\x03"
@@ -32,7 +32,7 @@ def run(cmd, wait=0.8):
 
 
 def body(cmd, wait=0.8):
-    lines = [l for l in run(cmd, wait).splitlines()[1:] if "webos:" not in l]
+    lines = without_achievement_notices(l for l in run(cmd, wait).splitlines()[1:] if "webos:" not in l)
     while lines and lines[-1] == "":
         lines.pop()
     return lines

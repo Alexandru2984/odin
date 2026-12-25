@@ -1,8 +1,9 @@
 """F2: the shell language — quoting, pipes, chaining, variables, redirection."""
 import os
+import re
 import sys
 
-from wsclient import WS, strip_ansi
+from wsclient import WS, strip_ansi, without_achievement_notices
 
 PORT = int(os.environ.get("PORT", "47999"))
 fails = []
@@ -18,8 +19,8 @@ def run(cmd, wait=0.7):
     lines = body.splitlines()
     if lines and lines[0].strip() == cmd.strip():
         lines = lines[1:]
-    while lines and ("$" in lines[-1] or "%" in lines[-1]) and "webos:" in lines[-1]:
-        lines = lines[:-1]
+    lines = without_achievement_notices(lines)
+    lines = [line for line in lines if not re.fullmatch(r"[^@\s]+@webos:.*[$%] ", line)]
     return "\n".join(lines).strip()
 
 
