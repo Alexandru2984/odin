@@ -607,8 +607,9 @@ send_welcome :: proc(client: ^Client) {
 	)
 	strings.write_string(
 		&b,
-		"  \x1b[90mType \x1b[0m\x1b[36mhelp\x1b[0m\x1b[90m to begin, \x1b[0m\x1b[36mregister\x1b[0m\x1b[90m to claim a name.\x1b[0m\r\n\r\n",
+		"  \x1b[90mType \x1b[0m\x1b[36mhelp\x1b[0m\x1b[90m to begin, \x1b[0m\x1b[36mregister\x1b[0m\x1b[90m to claim a name.\x1b[0m\r\n",
 	)
+	strings.write_string(&b, "  \x1b[90mTry \x1b[0m\x1b[36mlearn\x1b[0m\x1b[90m for a guided shell tutorial.\x1b[0m\r\n\r\n")
 
 	if motd, ok := vfs_read(&g_vfs, "/etc/motd", "", context.temp_allocator); ok {
 		for line in strings.split_lines(motd, context.temp_allocator) {

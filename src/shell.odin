@@ -658,6 +658,7 @@ shell_run :: proc(c: ^Client, line: string) {
 		}
 		client_sendf(c, "\x1b[90m[%d] started\x1b[0m\r\n", pid)
 		c.last_status = 0
+		learn_note_command(c, tokens)
 		return
 	}
 
@@ -682,6 +683,9 @@ shell_run :: proc(c: ^Client, line: string) {
 	intrinsics.atomic_store(&c.current_pid, pid)
 	run_token_list(c, tokens, Exec{pid = pid, status = &c.last_status})
 	intrinsics.atomic_store(&c.current_pid, 0)
+	if c.learn_active && c.last_status == 0 && !proc_cancelled(pid) {
+		learn_note_command(c, tokens)
+	}
 
 	metric_inc(&g_metrics.commands_total)
 	if c.last_status != 0 {

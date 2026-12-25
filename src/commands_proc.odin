@@ -37,6 +37,7 @@ SESSION_COMMANDS := [?]string {
 	"mines",
 	"typer",
 	"top",
+	"learn",
 }
 
 is_session_command :: proc(name: string) -> bool {

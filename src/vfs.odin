@@ -576,10 +576,13 @@ vfs_write_as_owner :: proc(p: string, content: string, owner: string) -> VFS_Err
 //
 // Only the global limits apply. The empty owner is also the guests' shared
 // pool, and a guest filling it must not stop the server writing its own files.
-vfs_write_system :: proc(vfs: ^VFS, p: string, content: string) -> VFS_Error {
+vfs_write_system :: proc(vfs: ^VFS, p: string, content: string, private := false) -> VFS_Error {
 
 	if err := vfs_validate_path(p); err != .None {
 		return err
+	}
+	if private && !strings.has_prefix(p, "/var/") {
+		return .Permission_Denied
 	}
 	if len(content) > VFS_MAX_FILE_SIZE {
 		return .File_Too_Large
@@ -589,8 +592,9 @@ vfs_write_system :: proc(vfs: ^VFS, p: string, content: string) -> VFS_Error {
 	defer sync.mutex_unlock(&vfs.lock)
 
 	now := unix_now()
+	perm := private ? VFS_Perm.Private : VFS_Perm.Owner_Only
 	if existing, ok := vfs.entries[p]; ok {
-		if existing.type != .File || len(existing.owner) != 0 {
+		if existing.type != .File || len(existing.owner) != 0 || existing.perm != perm {
 			return .Permission_Denied
 		}
 		delta := len(content) - len(existing.content)
@@ -623,7 +627,7 @@ vfs_write_system :: proc(vfs: ^VFS, p: string, content: string) -> VFS_Error {
 		type     = .File,
 		content  = strings.clone(content),
 		owner    = strings.clone(""),
-		perm     = .Owner_Only,
+		perm     = perm,
 		created  = now,
 		modified = now,
 	}
@@ -631,6 +635,21 @@ vfs_write_system :: proc(vfs: ^VFS, p: string, content: string) -> VFS_Error {
 	usage_add(vfs, usage_key("", p), 1, len(content))
 	vfs.dirty = true
 	return .None
+}
+
+// Reads private server-owned state. Callers construct the path themselves;
+// no shell command can use this to read a user's private files.
+vfs_read_system :: proc(vfs: ^VFS, p: string, allocator := context.temp_allocator) -> (string, bool) {
+	if !strings.has_prefix(p, "/var/") || vfs_validate_path(p) != .None {
+		return "", false
+	}
+	sync.mutex_lock(&vfs.lock)
+	defer sync.mutex_unlock(&vfs.lock)
+	entry, found := vfs.entries[p]
+	if !found || entry.type != .File || len(entry.owner) != 0 || entry.perm != .Private {
+		return "", false
+	}
+	return strings.clone(entry.content, allocator), true
 }
 
 // Creates a directory and any missing parents, like `mkdir -p`.

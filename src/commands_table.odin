@@ -110,10 +110,12 @@ COMMANDS := [?]Command {
 	{"me", CAT_SOCIAL, "me <action>", "Broadcast an action, IRC style.", cmd_me},
 	{"bell", CAT_SOCIAL, "bell [user]", "Flash a terminal to get someone's attention.", cmd_bell},
 	{"mail", CAT_SOCIAL, "mail [send|read|clear]", "Leave messages for users who are offline.", cmd_mail},
+	{"guestbook", CAT_SOCIAL, "guestbook [page|sign <message>|remove]", "Read the public guestbook or manage your signature.", cmd_guestbook},
 
 	// --- System -------------------------------------------------------------
 	{"help", CAT_SYS, "help [command|category]", "Show this help, or help for one command.", cmd_help},
 	{"man", CAT_SYS, "man <command>", "Show the manual entry for a command.", cmd_man},
+	{"learn", CAT_SYS, "learn [list|next|stop|lesson]", "Learn the shell with interactive exercises and saved progress.", cmd_learn},
 	{"clear", CAT_SYS, "clear", "Clear your screen and scrollback.", cmd_clear},
 	{"history", CAT_SYS, "history", "Show the commands you have run this session.", cmd_history},
 	{"uname", CAT_SYS, "uname", "Print system identification.", cmd_uname},

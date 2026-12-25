@@ -241,7 +241,7 @@ cmd_scores :: proc(ctx: ^Cmd_Ctx, args: []string) {
 // Directories the server itself writes into. Created at boot because a
 // snapshot from an older release will not contain them.
 @(rodata)
-SYSTEM_DIRS := [?]string{"/var", "/var/games", "/var/log", "/var/achievements"}
+SYSTEM_DIRS := [?]string{"/var", "/var/games", "/var/log", "/var/achievements", LEARN_DIR}
 
 ensure_system_dirs :: proc() {
 	for d in SYSTEM_DIRS {

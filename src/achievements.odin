@@ -40,6 +40,8 @@ Achievement :: enum u8 {
 	Snake_Master,
 	Mine_Sweeper,
 	Speed_Typist,
+	Student,
+	Guestbook,
 }
 
 Achievements :: bit_set[Achievement]
@@ -66,6 +68,8 @@ ACHIEVEMENT_INFO := [Achievement]Achievement_Info {
 	.Snake_Master = {"snake_master", "Ouroboros", "score 200 in snake"},
 	.Mine_Sweeper = {"mines", "Sapper", "clear a minefield"},
 	.Speed_Typist = {"typist", "Speed typist", "type 60 wpm with 90% accuracy"},
+	.Student      = {"student", "Graduate", "finish every lesson in learn"},
+	.Guestbook    = {"guestbook", "Signed", "sign the guestbook"},
 }
 
 // How many distinct directories Explorer needs.
@@ -117,20 +121,21 @@ achievements_parse :: proc(content: string) -> (set: Achievements, when_: [Achie
 	return
 }
 
-// Adds `extra` to what the account's file holds. Never removes anything.
+// Adds `extra` to what the account's file holds. Returns the previous set so
+// sessions of the same account do not both announce an achievement.
 @(private = "file")
-achievements_store :: proc(user: string, extra: Achievements) -> bool {
-	if len(user) == 0 || extra == {} {
-		return true
+achievements_store :: proc(user: string, extra: Achievements) -> (Achievements, bool) {
+	if len(user) == 0 {
+		return {}, true
 	}
 	sync.mutex_lock(&g_achievements_lock)
 	defer sync.mutex_unlock(&g_achievements_lock)
 
 	have, when_ := achievements_read(user)
 	if extra <= have {
-		return true
+		return have, true
 	}
-	return vfs_write_system(&g_vfs, achievements_path(user), achievements_format(have, when_, extra, unix_now())) == .None
+	return have, vfs_write_system(&g_vfs, achievements_path(user), achievements_format(have, when_, extra, unix_now())) == .None
 }
 
 // The file for `have` plus `extra`, keeping the dates already known and
@@ -170,13 +175,17 @@ achieve :: proc(c: ^Client, a: Achievement, job_user := "", detached := false) {
 		sync.mutex_unlock(&c.state_lock)
 		return
 	}
-	c.achieved += {a}
-	c.achieve_new += {a}
-	earned := c.achieved
-	user := strings.clone(c.user, context.temp_allocator)
+	// The store only touches the in-memory VFS. Keep the identity and local
+	// set stable through its atomic read/merge so simultaneous completions
+	// cannot announce the same account achievement twice.
+	stored, saved := achievements_store(c.user, c.achieved + {a})
+	c.achieved |= stored + {a}
+	if a not_in stored {
+		c.achieve_new += {a}
+	}
 	sync.mutex_unlock(&c.state_lock)
 
-	if !achievements_store(user, earned) {
+	if !saved {
 		client_send_notice(c, "\x1b[33machievements could not be saved to the account\x1b[0m\r\n")
 	}
 }
@@ -194,10 +203,10 @@ achievements_identity_changed :: proc(c: ^Client, user: string) {
 	earned := c.achieved
 	sync.mutex_unlock(&c.state_lock)
 
-	if !achievements_store(user, earned) {
+	stored, saved := achievements_store(user, earned)
+	if !saved {
 		client_send_notice(c, "\x1b[33machievements could not be saved to the account\x1b[0m\r\n")
 	}
-	stored, _ := achievements_read(user)
 
 	sync.mutex_lock(&c.state_lock)
 	c.achieved |= stored | earned

@@ -141,6 +141,11 @@ Client :: struct {
 	// A full-screen app (a game, `top`), likewise executor-private.
 	app: App,
 
+	// The tutorial is driven only by successful, interactive shell commands.
+	learn_progress: Learn_Progress,
+	learn_lesson:   Learn_Lesson,
+	learn_active:   bool,
+
 	// Directories entered this session, hashed, toward Explorer.
 	dirs_seen:   [16]u32,
 	dirs_seen_n: int,
@@ -581,6 +586,7 @@ client_set_user :: proc(c: ^Client, user: string) {
 
 	// Outside the lock: this reads and writes the filesystem.
 	achievements_identity_changed(c, user)
+	learn_identity_changed(c, user)
 }
 
 // ---------------------------------------------------------------------------

@@ -927,3 +927,97 @@ test_plain_block_drops_whole_sequences :: proc(t: ^testing.T) {
 	testing.expect_value(t, plain_block("x\x1b[2J\x1b[Hy\x1b", context.temp_allocator), "xy")
 	testing.expect_value(t, plain_block("half \x1b[12", context.temp_allocator), "half ")
 }
+
+@(test)
+test_learn_exercises_and_progress :: proc(t: ^testing.T) {
+	progress: Learn_Progress
+	for exercise, lesson in LEARN_EXERCISES {
+		found, ok := learn_by_id(exercise.id)
+		testing.expect(t, ok && found == lesson, "lesson identifiers are unique")
+		tokens, err := shell_lex(exercise.command)
+		testing.expect(t, err == .None && learn_matches(lesson, tokens), "exercise matches real shell tokens")
+		next, available := learn_next(progress)
+		testing.expect(t, available && next == lesson, "next lesson is the first incomplete one")
+		progress += {lesson}
+	}
+	_, remaining := learn_next(progress)
+	testing.expect(t, !remaining, "all lessons completed")
+	testing.expect_value(t, learn_parse(learn_format(progress)), progress)
+	testing.expect(t, learn_parse("directory\nunknown\nlisting\ndirectory\n") == {.Directory, .Listing}, "unknown and duplicate ids are harmless")
+	tokens, _ := shell_lex("  cd   /etc ")
+	testing.expect(t, learn_matches(.Navigation, tokens), "spacing does not matter")
+	tokens, _ = shell_lex("echo pwd")
+	testing.expect(t, !learn_matches(.Directory, tokens), "text alone is not the exercise")
+	tokens, _ = shell_lex("pwd; true")
+	testing.expect(t, !learn_matches(.Directory, tokens), "a command list is not the exercise")
+	tokens, _ = shell_lex("echo hello world")
+	testing.expect(t, !learn_matches(.Quotes, tokens), "quoting retains its actual shell meaning")
+}
+
+@(test)
+test_private_system_progress :: proc(t: ^testing.T) {
+	vfs: VFS
+	vfs_init(&vfs)
+	defer vfs_destroy(&vfs)
+	vfs_mkdir_system(&vfs, "/var")
+	vfs_mkdir_system(&vfs, LEARN_DIR)
+	p := "/var/learn/alice"
+	testing.expect_value(t, vfs_write_system(&vfs, p, "navigation\n", private = true), VFS_Error.None)
+	users := []string{"", "alice", "bob"}
+	for user in users {
+		_, readable := vfs_read(&vfs, p, user, context.temp_allocator)
+		testing.expect(t, !readable, "account progress is inaccessible through the shell")
+		testing.expect(t, vfs_write(&vfs, p, "forged", user) != .None, "account progress cannot be forged")
+	}
+	stored, ok := vfs_read_system(&vfs, p)
+	testing.expect(t, ok && stored == "navigation\n", "server can read the private progress")
+	testing.expect_value(t, vfs_write_system(&vfs, p, "navigation\nlisting\n", private = true), VFS_Error.None)
+	testing.expect_value(t, vfs_write_system(&vfs, p, "public by accident"), VFS_Error.Permission_Denied)
+	_, readable := vfs_read(&vfs, p, "alice", context.temp_allocator)
+	testing.expect(t, !readable, "an update keeps the file private")
+	testing.expect_value(t, vfs_write_system(&vfs, GUESTBOOK_PATH, "1\talice\tHello\n"), VFS_Error.None)
+	_, public_read := vfs_read(&vfs, GUESTBOOK_PATH, "", context.temp_allocator)
+	testing.expect(t, public_read, "guestbook signatures are public")
+	_, private_read := vfs_read_system(&vfs, GUESTBOOK_PATH)
+	testing.expect(t, !private_read, "private reader only accepts private system state")
+}
+
+@(test)
+test_guestbook_parse_and_edit :: proc(t: ^testing.T) {
+	entries := guestbook_parse("20\tAlice\tHello\n10\talice\told\n15\tbob\tHi\x1b[31m\ninvalid\n0\tcharlie\tignored\n50\t../bad\tignored\n")
+	testing.expect_value(t, len(entries), 2)
+	testing.expect_value(t, entries[0].user, "alice")
+	testing.expect_value(t, entries[1].user, "bob")
+	testing.expect(t, !strings.contains(entries[1].message, "\x1b"), "stored messages are sanitized")
+	modified, result := guestbook_edit(entries, Guestbook_Entry{user = "bob", message = "Updated", at = 30}, false)
+	testing.expect_value(t, result, Guestbook_Result.Updated)
+	testing.expect_value(t, len(modified), 2)
+	testing.expect_value(t, modified[0].message, "Updated")
+	testing.expect_value(t, modified[1].user, "alice")
+	round_trip := guestbook_parse(guestbook_format(modified))
+	testing.expect_value(t, round_trip[0].message, "Updated")
+	remaining, removed := guestbook_edit(modified, Guestbook_Entry{user = "bob"}, true)
+	testing.expect_value(t, removed, Guestbook_Result.Updated)
+	testing.expect_value(t, len(remaining), 1)
+	testing.expect_value(t, remaining[0].user, "alice")
+	_, missing := guestbook_edit(remaining, Guestbook_Entry{user = "bob"}, true)
+	testing.expect_value(t, missing, Guestbook_Result.Missing)
+}
+
+@(test)
+test_guestbook_capacity :: proc(t: ^testing.T) {
+	entries := make([]Guestbook_Entry, GUESTBOOK_MAX_ENTRIES, context.temp_allocator)
+	message := strings.repeat("🌍", GUESTBOOK_MAX_MESSAGE, context.temp_allocator)
+	for i in 0 ..< len(entries) {
+		entries[i] = Guestbook_Entry{user = fmt.tprintf("user%015d", i), message = message, at = 1_767_000_000}
+	}
+	testing.expect(t, len(guestbook_format(entries)) <= VFS_MAX_FILE_SIZE, "maximum UTF-8 entries fit in one file")
+	unchanged, full := guestbook_edit(entries, Guestbook_Entry{user = "newuser", message = "new", at = 100}, false)
+	testing.expect_value(t, full, Guestbook_Result.Full)
+	testing.expect_value(t, len(unchanged), len(entries))
+	testing.expect_value(t, unchanged[GUESTBOOK_MAX_ENTRIES - 1].user, entries[GUESTBOOK_MAX_ENTRIES - 1].user)
+	modified, updated := guestbook_edit(entries, Guestbook_Entry{user = entries[0].user, message = "updated", at = 101}, false)
+	testing.expect_value(t, updated, Guestbook_Result.Updated)
+	testing.expect_value(t, len(modified), GUESTBOOK_MAX_ENTRIES)
+	testing.expect_value(t, modified[0].message, "updated")
+}

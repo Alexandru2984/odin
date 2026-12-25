@@ -221,7 +221,7 @@ anything else.
 Blocks that do not balance are refused before anything runs. Executing half a
 script whose author forgot a `fi` is worse than executing none of it.
 
-### 92 commands
+### 94 commands
 
 Filesystem
 : `ls` `cd` `pwd` `mkdir` `rmdir` `rm` `touch` `cp` `mv` `stat` `chmod` `tree` `find` `du` `df`
@@ -233,10 +233,10 @@ Identity
 : `register` `login` `logout` `passwd` `whoami` `name` `color` `finger`
 
 Social
-: `who` `wall` `msg` `mail` `me` `bell`
+: `who` `wall` `msg` `mail` `me` `bell` `guestbook`
 
 System
-: `help` `man` `uname` `uptime` `date` `cal` `free` `dmesg` `version` `motd` `neofetch` `clear` `theme` `history` `alias` `unalias` `export` `unset` `env` `ps` `jobs` `kill` `wait` `sleep` `sh` `test` `[` `true` `false` `exit` `top`
+: `help` `man` `learn` `uname` `uptime` `date` `cal` `free` `dmesg` `version` `motd` `neofetch` `clear` `theme` `history` `alias` `unalias` `export` `unset` `env` `ps` `jobs` `kill` `wait` `sleep` `sh` `test` `[` `true` `false` `exit` `top`
 
 Fun
 : `fortune` `cowsay` `matrix` `banner` `roll` `8ball` `calc` `clearall`
@@ -269,6 +269,37 @@ it replaces, and it cannot drift out of sync with what the user is looking at.
 delivered into the recipient's `~/mail` as private files: the sender can see
 that a mailbox exists but cannot read anything inside it, which is exactly what
 the permission model already guaranteed for any other file.
+
+### Interactive shell tutorial
+
+Run `learn` to start or resume twelve interactive exercises. The lessons cover
+navigation, file reading, quoting, filtering, pipelines, input redirection,
+variable expansion, command substitution, conditionals and background jobs.
+Run the displayed command in the normal shell. A successful matching command
+completes the lesson and opens the next unfinished one.
+
+- `learn list` displays all lessons and their completion state.
+- `learn next` starts the first unfinished lesson.
+- `learn <lesson>` selects a lesson by its listed identifier, including completed lessons for practice.
+- `learn stop` pauses the tutorial without losing progress.
+
+Guest progress lasts for the session and is merged into the account when the
+guest registers or logs in. Account progress is private, synchronized across
+sessions, and persisted in server-owned files under `/var/learn`. Completing
+all twelve lessons unlocks the Graduate achievement.
+
+### Guestbook
+
+Anyone can read the public guestbook with `guestbook` or `guestbook <page>`.
+Signed-in users can leave one message with `guestbook sign <message>`, replace
+their own message by signing again, or remove it with `guestbook remove`.
+The book holds up to 100 signatures, each containing up to 120 characters,
+with ten signatures per page. The newest signatures appear first.
+
+Signatures are identified by their authenticated account, and the shared
+`/var/guestbook.tsv` file is writable only by the server. Entries survive restarts,
+and signing unlocks the Signed achievement. When the book is full, existing
+entries can still be updated or removed.
 
 ### Games and live status
 
@@ -419,6 +450,8 @@ src/
   process.odin         the process table and background jobs
   script.odin          the script interpreter
   commands_proc.odin   ps, jobs, kill, wait, sleep
+  learn.odin           interactive exercises and private account progress
+  guestbook.odin       public signatures and account-owned updates
   commands_test.odin   test, [, true, false
   sockopt_linux.odin   socket options core:net sets incorrectly
 public/
@@ -547,9 +580,10 @@ the front end changes — they are also how the layout screenshots get taken.
 - [x] Accounts: Argon2id, sessions, masked credential entry
 - [x] A real shell: pipes, `&&`/`||`/`;`, redirection both ways, quoting,
       variables, aliases, globbing, command substitution
-- [x] 92 commands with generated help and man pages
+- [x] 94 commands with generated help and man pages
 - [x] Full-screen editor
 - [x] Three terminal games, persistent leaderboards, achievements and live `top`
+- [x] Interactive shell tutorial with saved lesson progress and a public guestbook
 - [x] Mail between accounts
 - [x] Responsive frontend, PWA, mobile layout, server-side narrow-terminal support
 - [x] Binary control channel
