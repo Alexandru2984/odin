@@ -80,7 +80,8 @@ check("xterm.js is vendored whole", len(xterm) > 200000, f"{len(xterm)} bytes")
 # --- javascript is syntactically valid ---------------------------------------
 node = subprocess.run(["which", "node"], capture_output=True, text=True)
 if node.returncode == 0:
-    for f in ["/home/micu/webos/public/app.js", "/home/micu/webos/public/sw.js"]:
+    public = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public")
+    for f in [os.path.join(public, "app.js"), os.path.join(public, "sw.js")]:
         r = subprocess.run(["node", "--check", f], capture_output=True, text=True)
         check(f"{os.path.basename(f)} parses", r.returncode == 0, r.stderr[:200])
 else:

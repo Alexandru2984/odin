@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The compiler and digest that DEPLOYMENT.md names for production.
+      ODIN_VERSION: dev-2026-09
+      ODIN_SHA256: 167c3e1d7056419dad2e04bb3bd98715b7ff286d4c125f3c5a5ee337c6254283
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Odin
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/odin.tar.gz" "https://github.com/odin-lang/Odin/releases/download/$ODIN_VERSION/odin-linux-amd64-$ODIN_VERSION.tar.gz"
+          echo "$ODIN_SHA256  $RUNNER_TEMP/odin.tar.gz" | sha256sum --check --quiet
+          mkdir "$RUNNER_TEMP/odin"
+          tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP/odin" --strip-components=1
+          echo "ODIN=$RUNNER_TEMP/odin/odin" >> "$GITHUB_ENV"
+      - run: make check
+      - run: make test
+      - run: make build
+      # Every suite starts its own server, so they can run side by side on separate ports.
+      - name: Integration suites
+        run: |
+          ls tests/test_*.py | sed -E 's#tests/test_(.*)\.py#\1#' | nl -v 48001 |
+            xargs -P 4 -L 1 bash -c 'log="$(WEBOS_TEST_PORT="$0" ./tests/run.sh "$1" 2>&1)" && echo "ok $1" || { echo "$log"; exit 1; }'
+      - run: shellcheck --severity=warning scripts/*.sh tests/*.sh
