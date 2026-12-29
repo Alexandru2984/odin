@@ -33,5 +33,10 @@ jobs:
           echo "ODIN=$RUNNER_TEMP/odin/odin" >> "$GITHUB_ENV"
       - run: make check
       - run: make test
-      - run: make test-integration
+      - run: make build
+      # Every suite starts its own server, so they can run side by side on separate ports.
+      - name: Integration suites
+        run: |
+          ls tests/test_*.py | sed -E 's#tests/test_(.*)\.py#\1#' | nl -v 48001 |
+            xargs -P 4 -L 1 bash -c 'log="$(WEBOS_TEST_PORT="$0" ./tests/run.sh "$1" 2>&1)" && echo "ok $1" || { echo "$log"; exit 1; }'
       - run: shellcheck --severity=warning scripts/*.sh tests/*.sh
