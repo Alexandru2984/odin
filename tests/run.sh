@@ -17,7 +17,7 @@
 #
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 
 PORT="${WEBOS_TEST_PORT:-47999}"
 BIN=bin/webos_server
